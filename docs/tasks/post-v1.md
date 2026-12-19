@@ -7119,3 +7119,160 @@ latest, with an upgrade note on the BOM's test libraries and the 0.3.0 provider 
 on `0.5.0-SNAPSHOT` with `[Unreleased]` reopened, on `release/dev-to-0.5.0-snapshot` (#89):
 `versions:set` wrote `2026-10-28T23:00:21Z` into `project.build.outputTimestamp` once more, and
 it is back at `2026-10-28T00:00:00Z`.
+
+### P61 — LangChain4j 1.25.0, which fixes GHSA-3465-jj5v-v897
+
+**Status:** Not started — target 0.5.0 · **Branch:** `task/p61-langchain4j-1.25.0` · no ADR expected ·
+**Raised by:** the owner on 2026-12-19, as a release to make soon
+
+#### Why now
+
+LangChain4j published GHSA-3465-jj5v-v897 on 2026-12-11: server-side request forgery and local
+file read through media URLs, rated High, CVSS 7.7, no CVE. Read on the advisory's page on
+2026-12-18. Two of the artifacts this project ships depend on affected modules:
+
+| Module | Affected | Fixed in |
+|---|---|---|
+| `langchain4j-ollama` (in `modelrack4j-provider-ollama`) | `< 1.11.14`, `>= 1.12.1 < 1.19.7`, `>= 1.20.0 < 1.24.1` | `1.24.1` |
+| `langchain4j-google-ai-gemini` (in `modelrack4j-provider-gemini`) | the same ranges | `1.24.1` |
+
+So every published version brings an affected module by default: `0.1.0` (LangChain4j
+`1.19.0`) and `0.2.0` (`1.20.0`) through Gemini, `0.3.0` (`1.20.0`) and `0.4.0` (`1.22.0`)
+through Gemini and Ollama. The versions come from the CHANGELOG.
+
+The library does not build messages, so it is not exposed by itself. An application is
+exposed when it puts a URL that comes from its own users into an `ImageContent` or a
+`PdfFileContent` and sends it to an Ollama or Gemini model. The fix, #7267 in `1.24.1`
+(*"Pass media URLs to the provider instead of downloading them"*), changes behaviour: Ollama
+now rejects an image or a PDF given by URL with `UnsupportedFeatureException`, and Gemini
+passes the URL to the service instead of downloading it.
+
+The other ten advisories LangChain4j published on 2026-12-04 and 2026-12-11 are about
+embedding stores, metadata filters, MCP, guardrails and the GraalVM code engine. None of those
+modules is in this project's tree.
+
+**The `known vulnerabilities` check (ADR-0064) did not see it.** Its weekly run on `dev` was
+green on 2026-12-15, four days after the advisory. Before that the last run was on
+2026-11-30, with none in between. Both read from the API on 2026-12-19. Probably OSV had not
+imported an advisory without a CVE yet, but this is not established. Find out why, and say
+in this entry what the check can and cannot promise.
+
+#### Versions
+
+Read on Maven Central on 2026-12-18:
+
+| LangChain4j | Community | Date |
+|---|---|---|
+| `1.23.0` | `1.23.0-beta33` | 2026-10-28 |
+| `1.24.0` | `1.24.0-beta34` | 2026-11-18 |
+| `1.24.1` | `1.24.1-beta34` | 2026-11-27 |
+| `1.25.0` | `1.25.0-beta35` | 2026-12-10 |
+
+The two lines are aligned: `langchain4j-community-zhipu-ai` `1.25.0-beta35` depends on
+`langchain4j-core` `1.25.0`. Go straight to `1.25.0`. `1.24.1` is the smallest step that
+fixes the advisory, but it already changes behaviour (#7267), so it is not a release without
+surprises either. And it would leave the project one minor behind on the day it ships.
+
+#### What to do
+
+The work of [P54](#p54--langchain4j-1220), with two differences: Jackson and SLF4J.
+
+- **Both BOMs together** (ADR-0018, ADR-0022): `langchain4j.version` `1.25.0` and
+  `langchain4j.community.version` `1.25.0-beta35`.
+- **Remove the Jackson entries** from the parent POM and from `modelrack4j-bom`, as ADR-0065
+  point 5 says. This is now required, not only tidying: `langchain4j-core` `1.25.0` declares
+  `jackson-core` and `jackson-databind` `2.23.0` (read from its POM on 2026-12-18). If the
+  entries stay at `2.22.4`, they move Jackson *down*, below the version LangChain4j is tested
+  with. `2.23.1` is on Central. The `known vulnerabilities` check says whether `2.23.0` is
+  clean.
+- **`slf4j.version` to `2.0.20`.** `langchain4j-core` `1.25.0` declares `slf4j-api` `2.0.20`.
+  The comment in the parent POM says the pin must equal that version, or
+  `DependencyConvergence` fails.
+- **Re-measure core's `compile` scope**, as M0, P34 and P54 did, and record the list here.
+- **Re-check `jspecify`.** `langchain4j-core` `1.25.0` still declares `1.0.1`. If
+  `DependencyConvergence` names it, the pin goes back.
+- **Re-read the capability matrix and the builders the six factories call with `javap`**:
+  `baseUrl`, `timeout`, `listeners`, and anything removed or deprecated.
+- **Read the release notes of `1.23.0`, `1.24.0`, `1.24.1` and `1.25.0`** for what changes for
+  a user, and put those changes in the CHANGELOG. The candidates, read on 2026-11-15 for
+  `1.23.0` and on 2026-12-18 for the others:
+  - #7106 (`1.25.0`): an invalid request on `StreamingChatModel.chat(request, handler)` no
+    longer throws; it goes to `onError`, sometimes on the calling thread. All six factories
+    build a streaming model.
+  - #7267 (`1.24.1`): media given by URL, above.
+  - #6942 (`1.24.0`): constants removed from `OpenAiChatModelName`. No code here uses that
+    enum.
+  - #6722 (`1.23.0`): `OpenAiStreamingChatModel` fails when the provider sends an error inside
+    the stream.
+  - #6660 (`1.23.0`): `JdkHttpClient` uses HTTP/1.1 by default for `http://` URLs, which is
+    the usual `base-url` of a local Ollama.
+- **Prove that `0.4.0` works on `1.25.0`**, as P58 proved that a `0.3.0` provider jar still
+  works. The recipe below depends on it.
+- **Run `mvn -Pintegration verify`.** Model identifiers rot (P6). It costs money; state the run
+  here.
+
+#### Already measured
+
+On 2026-12-18, in a throwaway copy of `dev` at `c7c1a0b` (not on any branch): both BOMs at
+`1.25.0`/`1.25.0-beta35`, `slf4j.version` `2.0.20`, the Jackson entries removed from the
+parent POM and from the BOM, no Java change. `mvn -B verify`: `BUILD SUCCESS` in 1 min 44 s,
+**358 tests**, no failure, 2 skipped. `DependencyConvergence` passed in all 20 executions of
+the enforcer, with no `jspecify` pin. Under `-Xlint:all`, no deprecation warning. The tree
+after the bump: `langchain4j-core`, `langchain4j-ollama` and `langchain4j-google-ai-gemini` at
+`1.25.0`, `jackson-core` and `jackson-databind` `2.23.0` from LangChain4j, `slf4j-api`
+`2.0.20`, `langchain4j-http-client-jdk` `1.25.0`.
+
+`javap` on the `1.25.0` jars, 2026-12-19: `MistralAiChatModelName.MISTRAL_MODERATION_LATEST`,
+the one enum constant a factory uses, is present and not deprecated. `OpenAiChatModelName.GPT_5_1`
+and `AnthropicChatModelName.CLAUDE_SONNET_4_6`, which `examples.conf` line 9 names, are present
+and not deprecated.
+
+Not done there: the integration tests, the capability matrix, core's full compile scope, the
+OSV scan.
+
+**What an application gets today, measured on 2026-12-19** with four throwaway projects that
+depend on `modelrack4j-provider-ollama` `0.4.0` from Central:
+
+| The application | `langchain4j-ollama` resolved |
+|---|---|
+| declares the dependency, nothing else | `1.22.0` |
+| imports `modelrack4j-bom` `0.4.0` | `1.22.0` |
+| imports `langchain4j-bom` `1.25.0` **before** `modelrack4j-bom` | `1.25.0` |
+| imports `langchain4j-bom` `1.25.0` **after** `modelrack4j-bom` | `1.22.0` |
+
+The last row is a trap. `modelrack4j-bom` brings the LangChain4j BOMs through its parent
+(ADR-0066), and between two imported BOMs Maven takes the first. The obvious fix, "import the
+new LangChain4j BOM", does nothing when it is written second, and nothing says so.
+
+#### CHANGELOG and announcement
+
+The owner ruled on 2026-12-19 that **the announcement says the default changes**, to avoid
+alarm. So the CHANGELOG entry for `0.5.0`:
+
+- says that the LangChain4j version the modelrack4j artifacts bring by default is now `1.25.0`,
+  and that this version carries the fix for GHSA-3465-jj5v-v897;
+- says when an application is exposed: only if it sends a media URL that comes from its users
+  to an Ollama or Gemini model. It does not call the earlier releases vulnerable without that
+  condition;
+- names the releases that bring an affected module by default, and for which provider;
+- gives the recipe for an application that stays on `0.1.0`–`0.4.0`: import both LangChain4j
+  BOMs, `langchain4j-bom` `1.25.0` and `langchain4j-community-bom` `1.25.0-beta35`, **before**
+  `modelrack4j-bom`, or manage `langchain4j-ollama` and `langchain4j-google-ai-gemini` itself.
+  It says that the order matters, with the trap above;
+- says that Jackson is no longer managed by `modelrack4j-bom`, because LangChain4j brings
+  `2.23.0` itself, so after the upgrade the Jackson recipe in the `0.4.0` entry is not needed.
+  An application that stays on `0.3.0` or `0.4.0` without the BOM still needs it;
+- lists the behaviour changes from the release notes (#7106, #7267 and any others found).
+
+The GitHub release of `0.5.0` carries the same note. Whether to also publish a security
+advisory on this repository, pointing to LangChain4j's, is a question for the owner:
+Dependabot would show it to applications that depend on modelrack4j.
+
+#### Documentation
+
+`1.22.0` appears outside `docs/tasks/`, `docs/adr/` and the CHANGELOG in these places, found
+with `git grep` on 2026-12-19: `README.md` lines 219, 469 and 753,
+`docs/manual/part-2-reference.md` lines 213, 1140 and 1507, `examples.conf` line 9, a comment
+in `MistralProviderFactory.java` line 78, and four lines in `AGENTS.md` (21, 305, 464, 466).
+Read each one: some describe the pin and change, some tell what happened at `1.22.0` and stay.
+The `AGENTS.md` paragraph on Jackson (ADR-0065) changes with the entries it describes.
