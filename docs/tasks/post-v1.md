@@ -7122,7 +7122,7 @@ it is back at `2026-10-28T00:00:00Z`.
 
 ### P61 — LangChain4j 1.25.0, which fixes GHSA-3465-jj5v-v897
 
-**Status:** In progress — target 0.5.0; the live run waits for the owner · **Branch:** `claude/busy-cori-uvmtan` · no ADR ·
+**Status:** In progress — target 0.5.0; the live run waits for the owner · **Branch:** `claude/busy-cori-uvmtan` · ADR-0068 ·
 **Raised by:** the owner on 2026-12-19, as a release to make soon
 
 #### Why now
@@ -7512,6 +7512,17 @@ a fixed Jackson, so this is the decision carried out, not changed. Its status st
   read the CHANGELOG. Publishing it after `0.5.0`, with `0.5.0` as the fixed version, was offered
   for that reason and declined. GitHub's own documentation was not re-read for this: this
   session's network does not reach `docs.github.com`.
+
+  The owner then asked what the open-source recommendation is. Search results — the pages
+  themselves were out of the network's reach — gave the same answer from the CVE program, the
+  Eclipse Foundation and the Apache Software Foundation: the advisory belongs to the package with
+  the vulnerable code, and a project that only depends on it cites that advisory. The owner made
+  it a rule for every later case: **[ADR-0068](../adr/0068-publish-no-advisory-of-our-own-for-a-vulnerability-in-a-dependency.md)**,
+  with three exceptions — shading, this project's code making the flaw reachable, a fix that
+  needs this project's code. None of the three holds here: no POM uses the shade or assembly
+  plugin, and no class under `src/main` of core or a provider builds a message or a content
+  object, both checked on 2026-12-20. The CHANGELOG's *Security* item already has the four parts
+  point 2 asks for.
 
 #### Waiting on the owner
 

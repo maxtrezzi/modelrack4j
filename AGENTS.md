@@ -477,9 +477,13 @@ advisories, so `0.4.0` managed `jackson-core` and `jackson-databind` in the pare
 `modelrack4j-bom`. `1.25.0` names `2.23.0`, which has none, so P61 removed the entries, as
 ADR-0065 point 5 says — leaving them would have moved Jackson *down*. On every bump, read
 which Jackson `langchain4j-core` names and let the `known vulnerabilities` check (ADR-0064) say
-whether it is clean. A managed version reaches this build and every application importing the
-BOM, and nobody else — Maven applies only the application's own `dependencyManagement` — which
-is why core never declares Jackson. **Keep `slf4j.version` equal to what `langchain4j-core`
+whether it is clean. **A vulnerability in a dependency gets no advisory of this repository
+(ADR-0068)**: the CHANGELOG names the upstream advisory, the releases that bring it, when an
+application is exposed and how to reach a fixed version. Only shading, this project's own code
+making the flaw reachable, or a fix that needs this project's code changes that. A managed
+version reaches this build and every application importing the BOM, and nobody else — Maven
+applies only the application's own `dependencyManagement` — which is why core never declares
+Jackson. **Keep `slf4j.version` equal to what `langchain4j-core`
 names** — `2.0.20` at `1.25.0` — and know that nothing checks it: a managed version always
 converges, so `DependencyConvergence` passed with the pin at `2.0.18` against `2.0.20`. Until
 P61 the parent POM's comment claimed the opposite.
