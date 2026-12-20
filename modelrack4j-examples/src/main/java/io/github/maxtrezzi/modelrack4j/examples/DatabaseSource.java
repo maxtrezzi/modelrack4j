@@ -123,7 +123,7 @@ public final class DatabaseSource {
 
             System.out.println();
             System.out.println("2. The user edits SL to a different model name.");
-            row.write(models(new Model("SL", "gpt-5.1-mini"), new Model("SH", "gpt-5.1")));
+            row.write(models(new Model("SL", "gpt-6.1-terra"), new Model("SH", "gpt-5.1")));
             report("reload()", registry.reload());
             print("now", registry);
 
@@ -131,7 +131,7 @@ public final class DatabaseSource {
             System.out.println("3. The application reloads without having changed anything.");
             report("reload()", registry.reload());
 
-            String good = models(new Model("SL", "gpt-5.1-mini"), new Model("SH", "gpt-5.1"));
+            String good = models(new Model("SL", "gpt-6.1-terra"), new Model("SH", "gpt-5.1"));
             String broken = "llm { SL { provider = not-a-provider, api-key = \"x\","
                     + " model-name = \"m\" } }";
 

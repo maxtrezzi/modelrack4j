@@ -29,12 +29,12 @@ yours against the vendor's list.
 
 | Service | `provider =` | `base-url` | `api-key` | Level | Date | Known limits |
 |---|---|---|---|---|---|---|
-| OpenAI | `openai` | leave it out | required | Module | 2026-10-27 | |
-| Anthropic | `anthropic` | leave it out | required | Module | 2026-10-27 | no moderation; token counting is a billed call |
-| Google Gemini | `gemini` | leave it out | required | Module | 2026-10-27 | no moderation; token counting is a billed call |
+| OpenAI | `openai` | leave it out | required | Module | 2026-12-20 | |
+| Anthropic | `anthropic` | leave it out | required | Module | 2026-12-20 | no moderation; token counting is a billed call |
+| Google Gemini | `gemini` | leave it out | required | Module | 2026-12-20 | no moderation; token counting is a billed call |
 | Zhipu GLM | `glm` | leave it out | required, `id.secret` | Module | 2026-10-27 | no moderation, no token counting |
-| Mistral | `mistral` | leave it out | required | Module | 2026-10-27 | no token counting |
-| Ollama | `ollama` | `http://localhost:11434` | not allowed | Module | 2026-10-27 | no moderation, no token counting |
+| Mistral | `mistral` | leave it out | required | Module | 2026-12-20 | no token counting |
+| Ollama | `ollama` | `http://localhost:11434` | not allowed | Module | 2026-12-20 | no moderation, no token counting |
 | Ollama, through its OpenAI endpoint | `openai` | `http://localhost:11434/v1` | leave it out | Tested | 2026-10-26 | [both limits below](#limits-of-a-row-that-is-not-a-module); prefer `provider = ollama` |
 | LocalAI, llama.cpp's server, vLLM, LM Studio | `openai` | the server's OpenAI-compatible address | only if the server checks one | Declared | — | [both limits below](#limits-of-a-row-that-is-not-a-module) |
 | Kimi (Moonshot AI) | `openai` | `https://api.moonshot.ai/v1` | required | Tested | 2026-10-28 | [both limits below](#limits-of-a-row-that-is-not-a-module) |
@@ -107,7 +107,7 @@ for.
 
 ```hocon
 llm {
-  OPENAI    { provider = openai,    api-key = ${OPENAI_API_KEY},    model-name = "gpt-5-mini" }
+  OPENAI    { provider = openai,    api-key = ${OPENAI_API_KEY},    model-name = "gpt-6.1-terra" }
   ANTHROPIC { provider = anthropic, api-key = ${ANTHROPIC_API_KEY}, model-name = "claude-sonnet-4-6" }
   GEMINI    { provider = gemini,    api-key = ${GEMINI_API_KEY},    model-name = "gemini-3.6-flash" }
   GLM       { provider = glm,       api-key = ${ZHIPU_API_KEY},     model-name = "glm-5.3" }

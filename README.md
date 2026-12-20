@@ -42,7 +42,7 @@ dependencies and the full schema.
 📖 **[The manual](docs/manual/README.md)** — a [tutorial](docs/manual/part-1-tutorial.md) that
 starts from nothing, and a [reference](docs/manual/part-2-reference.md) for everything else.
 
-**Status: `0.3.0`, on Maven Central.** The API is 0.x and may still
+**Status: `0.4.0`, on Maven Central.** The API is 0.x and may still
 change in a minor release; see [CHANGELOG.md](CHANGELOG.md).
 
 ---
@@ -186,17 +186,17 @@ each one registers itself through `ServiceLoader`. The module for `provider = x`
 <dependency>
   <groupId>io.github.maxtrezzi</groupId>
   <artifactId>modelrack4j-core</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0</version>
 </dependency>
 <dependency>
   <groupId>io.github.maxtrezzi</groupId>
   <artifactId>modelrack4j-provider-anthropic</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0</version>
 </dependency>
 <dependency>
   <groupId>io.github.maxtrezzi</groupId>
   <artifactId>modelrack4j-provider-openai</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0</version>
 </dependency>
 ```
 
@@ -208,7 +208,7 @@ Or import the BOM once and drop the versions:
     <dependency>
       <groupId>io.github.maxtrezzi</groupId>
       <artifactId>modelrack4j-bom</artifactId>
-      <version>0.3.0</version>
+      <version>0.4.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -216,7 +216,8 @@ Or import the BOM once and drop the versions:
 </dependencyManagement>
 ```
 
-Requires **Java 17+**. Built against **LangChain4j 1.22.0**.
+Requires **Java 17+**. `0.4.0` is built against **LangChain4j 1.22.0**; the next release moves
+to 1.25.0, as the [CHANGELOG](CHANGELOG.md) explains.
 
 ### 2. Write the configuration
 
@@ -466,7 +467,7 @@ rebuilds that one bundle on reload. That is deliberate — see
 **Model names are strings, and nothing here validates them.** `model-name` is passed
 straight to the provider's builder. LangChain4j ships model-name *enums*, but they are a
 convenience rather than a whitelist, and being compiled at release time they lag the
-providers — a model released after LangChain4j 1.22.0 works perfectly well through this
+providers — a model released after LangChain4j 1.25.0 works perfectly well through this
 library. The examples above use `claude-sonnet-5`, which no enum in the pinned jar lists,
 alongside `gpt-5.1`, which one does. The trade is that a typo surfaces as the provider's own
 error on the first request rather than at load time.
@@ -485,7 +486,7 @@ business understanding — which prompt template, how many retries, when to esca
 llm.SUPPORT {
   provider = openai
   api-key = ${OPENAI_API_KEY}
-  model-name = "gpt-5.1-mini"
+  model-name = "gpt-6.1-terra"
 
   custom-properties { prompt-id = "support-v3", max-retries = 3 }
 }
@@ -750,7 +751,7 @@ and an example for each, and says whether a row was tested or only declared by t
 | `modelrack4j-provider-ollama` | `ollama` | ✅ | ✅ | ❌ | none | **not allowed** | required |
 | `modelrack4j-provider-mistral` | `mistral` | ✅ | ✅ | ✅ | none | required | optional |
 
-Read out of the LangChain4j 1.22.0 artifacts, not from documentation. Gemini is the stable
+Read out of the LangChain4j 1.25.0 artifacts, not from documentation. Gemini is the stable
 `langchain4j-google-ai-gemini` module; GLM comes from `langchain4j-community-zhipu-ai`,
 which is released on the community cycle, separately from the stable modules. Ollama and
 Mistral are the stable `langchain4j-ollama` and `langchain4j-mistral-ai` modules.

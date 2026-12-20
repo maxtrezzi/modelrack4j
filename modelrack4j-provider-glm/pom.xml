@@ -7,7 +7,7 @@
   <parent>
     <groupId>io.github.maxtrezzi</groupId>
     <artifactId>modelrack4j-parent</artifactId>
-    <version>0.4.0</version>
+    <version>0.5.0</version>
   </parent>
 
   <artifactId>modelrack4j-provider-glm</artifactId>
@@ -30,7 +30,7 @@
         <!--
           ADR-0022 noted this module is the heaviest of the four. Concretely: its jjwt
           dependency pulls jjwt-jackson, which pulls jackson-databind 2.12.7.1 against the
-          2.22.1 LangChain4j resolves. Nearest-wins happens to pick 2.22.1 today, which is
+          2.23.0 LangChain4j resolves. Nearest-wins happens to pick 2.23.0 today, which is
           precisely why the convergence rule is on — the outcome is depth-dependent and
           would flip silently. Excluding the stale binding keeps every Jackson version
           sourced from the LangChain4j BOM, so it still moves on a bump (ADR-0018) instead

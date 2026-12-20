@@ -9,6 +9,126 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 release. Breaking changes will be called out under **Changed** with the migration, but they
 will not be held back for a major bump until the API settles at `1.0.0`.
 
+## [0.5.0] — 2026-12-20
+
+### Changed
+
+- **The modelrack4j artifacts now bring LangChain4j 1.25.0** (community modules at
+  `1.25.0-beta35`), up from `1.22.0`. This version carries the fix for LangChain4j's advisory
+  GHSA-3465-jj5v-v897: see *Security* below. The upgrade changes nothing in this library's API,
+  and no new jar reaches your classpath: the LangChain4j artifacts move to the new version, and
+  Jackson and SLF4J move to the versions LangChain4j declares, `2.23.0` and `2.0.20`.
+- **`modelrack4j-bom` no longer manages Jackson.** `0.4.0` set `jackson-core` and
+  `jackson-databind` to `2.22.4`, because LangChain4j `1.22.0` brought `2.22.1`, which has known
+  advisories. LangChain4j `1.25.0` brings `2.23.0` itself, and the OSV database lists no
+  advisory against it, so after this upgrade you do not need the Jackson block from the `0.4.0`
+  notes. An application that stays on `0.3.0` or `0.4.0` without the BOM still needs it.
+- **What changes in the models a bundle holds**, from LangChain4j's release notes for `1.23.0`
+  to `1.25.0`. These are the changes that reach the six providers here; read those notes for the
+  rest.
+  - **A streaming call reports an invalid request through `onError` (1.25.0, #7106).**
+    `StreamingChatModel.chat(request, handler)` no longer throws for an invalid request, such as
+    an unsupported parameter. The error goes to the handler's `onError`, which can run on the
+    calling thread before `chat(...)` returns, so a `try`/`catch` around the call no longer sees
+    it. Every provider here builds a streaming model when a block sets `streaming = true`. With
+    `AiServices`, `TokenStream.start()` changes the same way.
+  - **Media given by URL is no longer downloaded (1.24.1, #7267).** An Ollama model refuses an
+    image or a PDF given by URL with `UnsupportedFeatureException`: create the content from a
+    file or from bytes. A Gemini model passes an `http` or `https` URL to Gemini, which must be
+    able to reach it. This is the fix for the advisory below.
+  - **The OpenAI streaming model fails on an error sent inside the stream (1.23.0, #6722)**, and
+    the error reaches `onError`.
+  - **The JDK HTTP client uses HTTP/1.1 by default for an `http://` address (1.23.0, #6660)**,
+    such as the usual `base-url` of an Ollama server on your own machine.
+  - **Constants for retired models are removed from, or deprecated in, `OpenAiChatModelName`,
+    `AnthropicChatModelName` and `MistralAiChatModelName`** (1.24.0, #6942; 1.25.0, #7353 and
+    #7461). This library passes `model-name` to the provider as a string, so this matters only if
+    your own code uses those enums. A retired model fails with any version of this library,
+    though: LangChain4j's Javadoc says that OpenAI shut down `gpt-5-mini` on 2026-12-11, and
+    names `gpt-6.1-terra` in its place, so the OpenAI example in the
+    [provider catalogue](docs/manual/providers.md) now uses `gpt-6.1-terra`. If your
+    configuration names `gpt-5-mini`, check it against OpenAI's list of models.
+
+### Security
+
+- **LangChain4j advisory GHSA-3465-jj5v-v897, and what it means for an application that uses
+  modelrack4j.** LangChain4j published it on 2026-12-11: server-side request forgery and local
+  file read through media URLs, rated High. Among the affected modules are
+  `langchain4j-ollama` and `langchain4j-google-ai-gemini`, which `modelrack4j-provider-ollama`
+  and `modelrack4j-provider-gemini` depend on. They are fixed in `1.24.1`, and this release
+  brings `1.25.0`.
+
+  **An application is exposed only if it sends a media URL that comes from its users to an
+  Ollama or Gemini model**, for example an `ImageContent` or a `PdfFileContent` built from a URL
+  that a user typed. modelrack4j itself builds no messages, so an application that sends only
+  text, or only media it creates from files or bytes, is not exposed.
+
+  These releases bring an affected module by default:
+
+  | Release | LangChain4j | Brings an affected module through |
+  |---|---|---|
+  | `0.1.0` | `1.19.0` | `modelrack4j-provider-gemini` |
+  | `0.2.0` | `1.20.0` | `modelrack4j-provider-gemini` |
+  | `0.3.0` | `1.20.0` | `modelrack4j-provider-gemini` and `modelrack4j-provider-ollama` |
+  | `0.4.0` | `1.22.0` | `modelrack4j-provider-gemini` and `modelrack4j-provider-ollama` |
+
+  **To stay on one of these releases, import the two LangChain4j BOMs before
+  `modelrack4j-bom`:**
+
+  ```xml
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>dev.langchain4j</groupId>
+        <artifactId>langchain4j-bom</artifactId>
+        <version>1.25.0</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>dev.langchain4j</groupId>
+        <artifactId>langchain4j-community-bom</artifactId>
+        <version>1.25.0-beta35</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>io.github.maxtrezzi</groupId>
+        <artifactId>modelrack4j-bom</artifactId>
+        <version>0.4.0</version> <!-- the release you use -->
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+  ```
+
+  **The order matters.** `modelrack4j-bom` imports the LangChain4j BOMs of its own release, and
+  when two imported BOMs set the version of the same artifact, Maven takes the first. Written
+  after `modelrack4j-bom`, the two new BOMs change nothing, and Maven does not warn:
+  `langchain4j-ollama` stays at `1.22.0` with `0.4.0`. If you do not import `modelrack4j-bom`,
+  import the two LangChain4j BOMs alone.
+
+  With `0.4.0`, `modelrack4j-bom` also sets Jackson to `2.22.4`, below the `2.23.0` that
+  LangChain4j `1.25.0` declares. To get `2.23.0`, import `com.fasterxml.jackson:jackson-bom`
+  `2.23.0` before `modelrack4j-bom` too.
+
+  **Do not set only `langchain4j-ollama` and `langchain4j-google-ai-gemini` to `1.25.0`.** It
+  looks like the smaller change, but it leaves the rest of LangChain4j, `langchain4j-core`
+  included, at the older version, and the modules do not work on it: with `0.4.0`, a Gemini model
+  given an image by URL then fails with a `NoSuchMethodError`. Import the BOMs, which move every
+  LangChain4j module together.
+
+  Checked with every release from `0.1.0` to `0.4.0`: with the BOMs first, every provider builds
+  its models on LangChain4j `1.25.0`. With `0.4.0`, requests also went to a test server on the
+  same machine: without the BOMs, an Ollama model downloaded an image given by URL; with them, it
+  refused the image with `UnsupportedFeatureException`.
+
+  **Your own scanner may not report this advisory yet.** The check this project runs on every
+  pull request reads the OSV database, and on 2026-12-20 that database did not list it, nine days
+  after LangChain4j published it. Dependabot reads the GitHub Advisory Database, which did not
+  list it either.
+
 ## [0.4.0] — 2026-10-28
 
 ### Added
@@ -654,6 +774,7 @@ than listed as one long **Added** block.
   version once and forever, so a tag written first would be a promise the publish might not
   keep (ADR-0045).
 -->
+[0.5.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.5.0
 [0.4.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.4.0
 [0.3.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.3.0
 [0.2.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.2.0
