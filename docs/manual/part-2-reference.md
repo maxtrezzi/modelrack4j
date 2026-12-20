@@ -41,7 +41,7 @@ wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come bac
 
 **Java 17 or newer.** Built and tested on 17, 21 and 25.
 
-**On Maven Central** since `0.1.0`; the current release is `0.4.0`. Import the BOM once, then
+**On Maven Central** since `0.1.0`; the current release is `0.5.0`. Import the BOM once, then
 declare artifacts without versions:
 
 ```xml
@@ -50,7 +50,7 @@ declare artifacts without versions:
     <dependency>
       <groupId>io.github.maxtrezzi</groupId>
       <artifactId>modelrack4j-bom</artifactId>
-      <version>0.4.0</version>
+      <version>0.5.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -1504,8 +1504,7 @@ back for a major bump until the API settles at `1.0.0`.
 javadoc jar for each artifact. `modelrack4j-examples` is not published: it is demo code, and
 you read it in the repository rather than depending on it.
 
-**LangChain4j is pinned** at 1.25.0, imported through both its stable and community BOMs. That
-pin starts with the release after `0.4.0`; `0.4.0` itself was built on 1.22.0. The
+**LangChain4j is pinned** at 1.25.0, imported through both its stable and community BOMs. The
 capability matrix on this page is a fact about that version, not a permanent property — it is
 re-verified against the artifacts on every bump.
 

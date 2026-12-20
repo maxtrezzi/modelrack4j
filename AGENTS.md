@@ -7,7 +7,7 @@ and points here; every ADR that cites the old name still resolves.
 
 ## Project state
 
-**v1 is complete, the repository is public, and `0.4.0` is the current release.** Ten Maven
+**v1 is complete, the repository is public, and `0.5.0` is the current release.** Ten Maven
 modules and six providers, hot reload, a two-part manual with a provider catalogue beside it,
 and seven runnable examples. M0–M6 are
 done: M6's trigger fired on 2026-09-02, when the owner tested the library and judged it
@@ -18,11 +18,11 @@ a caller who used the raw type. `0.3.0` followed on 2026-10-04 — `base-url`, t
 provider, and `api-key` optional where a provider allows it, with `LlmConfig.apiKey()` now an
 `Optional` and two methods every `ProviderFactory` must implement. `0.4.0` followed on
 2026-10-28 — the Mistral provider, model listeners passed to factories in a `ModelContext`,
-LangChain4j 1.22.0, Jackson 2.22.4, and a BOM without test libraries. `modelrack4j-examples` is
-not published and is confirmed absent from Central for all four releases. **`dev` has been on
-LangChain4j `1.25.0` since P61**, which fixes GHSA-3465-jj5v-v897 in the Gemini module that
-every release so far brings and in the Ollama module of `0.3.0` and `0.4.0`, and `dev` no longer
-manages Jackson; the next release carries both.
+LangChain4j 1.22.0, Jackson 2.22.4, and a BOM without test libraries. `0.5.0` followed on
+2026-12-20 — LangChain4j 1.25.0 (fixing GHSA-3465-jj5v-v897 in the Gemini and Ollama modules),
+SLF4J 2.0.20, and Jackson no longer managed because `langchain4j-core` 1.25.0 declares 2.23.0.
+`modelrack4j-examples` is not published and is confirmed absent from Central for all five
+releases.
 
 **A published version can never be changed or deleted.** That is new, and it changes what a
 mistake costs: before M6 a wrong API shape was a commit, now it is a permanent artifact. The

@@ -7549,4 +7549,52 @@ a fixed Jackson, so this is the decision carried out, not changed. Its status st
 
 - **The live run** — done on 2026-12-20, see *Verified*. GLM's IT runs again when the z.ai
   account has tokens; until then `glm-5.3` is checked only by the run of 2026-10-27.
-- **The release.** `README.md` line 219 changes with the dependency snippets, as above.
+- **The release** — done on 2026-12-20 in [P62](#p62--050-published); `README.md` line 219 moved with the dependency snippets.
+
+### P62 — 0.5.0 published
+
+**Status:** Done — on Maven Central 2026-12-20 · **Branch:** `docs/0.5.0-on-central` · no ADR ·
+**Raised by:** the owner on 2026-12-20, after [P61](#p61--langchain4j-1250-which-fixes-ghsa-3465-jj5v-v897)
+
+The version commit landed on `dev` as `1a8f90d` (#92): ten POMs at `0.5.0`, the CHANGELOG
+heading `[0.5.0] — 2026-12-20` and its link at the bottom, and `project.build.outputTimestamp`
+at `2026-12-20T00:00:00Z`.
+
+Following [ADR-0067](../adr/0067-a-release-pull-request-records-main-as-a-parent.md),
+`release/0.5.0-main` was created from `dev` (`1a8f90d`) with `git merge -s ours origin/main`.
+`git diff origin/dev HEAD` was empty and `git merge-tree --write-tree origin/main HEAD` produced
+a clean tree with no conflicts. #93 squashed onto `main` as `9e1e217` with all six checks green,
+and `git diff origin/dev main` was empty.
+
+**Published from `main` at `9e1e217`**, with Maven 3.9.16 and
+`-Dgpg.keyname=EB71EAD0CD7AEE667D093D309EC2E218A2086E72`, without `-B`:
+
+- a dry run with both Central URLs at `127.0.0.1:1` failed at the upload as intended, and the
+  log names no other address. `build/check-release-bundle.sh` passed: nine modules, no
+  `modelrack4j-examples`, every `.jar` and `.pom` signed. All 30 signatures verified with
+  `gpg --verify` against the release key;
+- `mvn -Prelease clean deploy` uploaded deployment `6a26e92d-c980-4815-a71e-aa132049e560`,
+  which reached `VALIDATED`; the owner pressed Publish.
+
+**Verified against Central** once the Portal reached `PUBLISHED`:
+
+- the POM of all nine published modules answers `200` on `repo1.maven.org`, and
+  `modelrack4j-examples` answers `404`;
+- `modelrack4j-provider-gemini:0.5.0` and `modelrack4j-provider-ollama:0.5.0` resolve with
+  `dependency:get` into an empty local repository, bringing `modelrack4j-core:0.5.0`,
+  `langchain4j-core:1.25.0`, `langchain4j-google-ai-gemini:1.25.0`, `langchain4j-ollama:1.25.0`,
+  `jackson-databind:2.23.0` and `slf4j-api:2.0.20`;
+- the core, Gemini, Ollama and OpenAI jars from Central carry a valid signature by the release
+  key, match byte for byte the ones the release build left in `~/.m2`, have all entries dated
+  `2026-12-20 00:00`, and the three provider jars carry their `META-INF/services` entry.
+
+**Tag, GitHub release, documentation and snapshot return:**
+
+- annotated tag `v0.5.0` created on `main` at `9e1e217` after the publish and pushed;
+- GitHub release `v0.5.0` created as latest, carrying the `0.5.0` CHANGELOG notes including the
+  *Security* section for GHSA-3465-jj5v-v897 (ADR-0068);
+- the six dependency snippets — four in the README including the BOM block, one in the tutorial,
+  one in the reference — the README's status line and LangChain4j line, the reference's current
+  release and pin note, and `AGENTS.md`'s Project state move to `0.5.0`;
+- `dev` returns to `0.6.0-SNAPSHOT` with `[Unreleased]` reopened in `CHANGELOG.md` and
+  `project.build.outputTimestamp` kept at `2026-12-20T00:00:00Z`.
