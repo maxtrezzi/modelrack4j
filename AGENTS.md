@@ -19,7 +19,10 @@ provider, and `api-key` optional where a provider allows it, with `LlmConfig.api
 `Optional` and two methods every `ProviderFactory` must implement. `0.4.0` followed on
 2026-10-28 — the Mistral provider, model listeners passed to factories in a `ModelContext`,
 LangChain4j 1.22.0, Jackson 2.22.4, and a BOM without test libraries. `modelrack4j-examples` is
-not published and is confirmed absent from Central for all four releases.
+not published and is confirmed absent from Central for all four releases. **`dev` has been on
+LangChain4j `1.25.0` since P61**, which fixes GHSA-3465-jj5v-v897 in the Gemini module that
+every release so far brings and in the Ollama module of `0.3.0` and `0.4.0`, and `dev` no longer
+manages Jackson; the next release carries both.
 
 **A published version can never be changed or deleted.** That is new, and it changes what a
 mistake costs: before M6 a wrong API shape was a commit, now it is a permanent artifact. The
@@ -302,9 +305,12 @@ deterministic syntactic edits, so none of this bears on the concurrency guarante
 do not read a high score as evidence for it.
 
 **Model identifiers rot, and only a live run catches it.** Two of the five hosted ones the ITs
-use — `gemini-3.6-flash` and `glm-5.3` — are outside upstream's enums at `1.22.0`, so
+use — `gemini-3.6-flash` and `glm-5.3` — are outside upstream's enums at `1.25.0`, so
 `mvn -Pintegration verify` is the only check that a configured model
-still exists. It cost two stale IDs the first time it ran (P6).
+still exists. It cost two stale IDs the first time it ran (P6). An enum can still warn you: at
+`1.25.0`, `OpenAiChatModelName.GPT_5_MINI` is deprecated for removal, and its Javadoc says
+OpenAI shut `gpt-5-mini` down on 2026-12-11 — the model `OpenAiProviderIT` and `catalog.conf`
+name (P61).
 
 ## Architecture: the load-bearing constraints
 
@@ -456,21 +462,26 @@ it also brings `io.smallrye.reactive:mutiny-zero` (58 KB), which the reactive `A
 path added in that release needs. **Do not exclude that one.** The opennlp exclusion is safe
 because `DocumentBySentenceSplitter` is out-of-scope RAG splitting (ADR-0003), while
 mutiny-zero backs a way of *using* `AiServices`, which was never out of scope and which P21
-said out loud. The measurement is in M0's verification block, re-run in P34 and P54 — **re-run
+said out loud. The measurement is in M0's verification block, re-run in P34, P54 and P61 — **re-run
 it yourself on every bump**, because an upstream dependency lands there silently — one did at
 `1.20.0`, and the release notes did not mention it. A bump has a second trap in the same
 place: neither BOM manages `jspecify`, so when guava, through the GLM module, brings a
 different one than `langchain4j-core`, `DependencyConvergence` fails the build. At `1.20.0` it
-did and the parent POM pinned it; at `1.22.0` the two agree and P54 removed the pin. If the
-rule names `jspecify` again, the pin is the fix to put back. **Jackson is managed too, for a
-different reason (ADR-0065)**: `langchain4j-core` `1.22.0` names `jackson-core` and
-`jackson-databind` `2.22.1`, which has seven known advisories, so the parent POM and
-`modelrack4j-bom` move both to `jackson.version`. That reaches this build and every
-application importing the BOM, and nobody else — Maven applies only the application's own
-`dependencyManagement` — which is why core does not declare Jackson and the CHANGELOG says how
-to override it. On every bump, check whether LangChain4j now brings a fixed Jackson, and drop
-the entries when it does; the `known vulnerabilities` check (ADR-0064) says whether what is
-managed is still clean. **The parent's `dependencyManagement` is exported to applications**,
+did and the parent POM pinned it; at `1.22.0` the two agree and P54 removed the pin, and at
+`1.25.0` they still do. If the rule names `jspecify` again, the pin is the fix to put back.
+**Jackson is not managed, and ADR-0065 is the mechanism to put back if it has to be**:
+`langchain4j-core` `1.22.0` named `jackson-databind` `2.22.1`, which had seven known
+advisories, so `0.4.0` managed `jackson-core` and `jackson-databind` in the parent POM and in
+`modelrack4j-bom`. `1.25.0` names `2.23.0`, which has none, so P61 removed the entries, as
+ADR-0065 point 5 says — leaving them would have moved Jackson *down*. On every bump, read
+which Jackson `langchain4j-core` names and let the `known vulnerabilities` check (ADR-0064) say
+whether it is clean. A managed version reaches this build and every application importing the
+BOM, and nobody else — Maven applies only the application's own `dependencyManagement` — which
+is why core never declares Jackson. **Keep `slf4j.version` equal to what `langchain4j-core`
+names** — `2.0.20` at `1.25.0` — and know that nothing checks it: a managed version always
+converges, so `DependencyConvergence` passed with the pin at `2.0.18` against `2.0.20`. Until
+P61 the parent POM's comment claimed the opposite.
+**The parent's `dependencyManagement` is exported to applications**,
 because `modelrack4j-bom` inherits it, so only what the library ships may go there (ADR-0066):
 test libraries and build tools are declared with their versions where they are used. **No provider artifact, ever.**
 Each provider lives in its own module

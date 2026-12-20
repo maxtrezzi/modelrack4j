@@ -75,7 +75,7 @@ public final class MistralProviderFactory implements ProviderFactory {
 
     @Override
     public TokenEstimation tokenEstimation() {
-        // Read from the 1.22.0 artifact: no class in it estimates tokens. Core turns this
+        // Read from the 1.25.0 artifact: no class in it estimates tokens. Core turns this
         // into the refusal of token-window memory.
         return TokenEstimation.ABSENT;
     }
