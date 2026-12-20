@@ -68,7 +68,7 @@ class OpenAiProviderIT {
                   IT {
                     provider   = openai
                     api-key    = ${OPENAI_API_KEY}
-                    model-name = "gpt-5-mini"
+                    model-name = "gpt-6.1-terra"
                     timeout    = 60s
                     streaming  = true
                     moderation { enabled = true }

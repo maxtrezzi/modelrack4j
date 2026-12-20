@@ -82,6 +82,13 @@ silently.
 > At `1.22.0` the aggregate still declares the same seven dependencies and core's compile
 > scope is the same nine artifacts. The aggregate's own jar grew from 389 KB to 456 KB.
 
+> **Re-measured 2026-12-20 by [P61](post-v1.md#p61--langchain4j-1250-which-fixes-ghsa-3465-jj5v-v897),
+> and nothing landed.** At `1.25.0` the aggregate declares eight dependencies; the new one is
+> `jspecify` 1.0.1, which `langchain4j-core` already brings, so core's compile scope is the same
+> nine artifacts. `opennlp-tools` is still declared, at `2.5.13`, and still referenced only by
+> `DocumentBySentenceSplitter`. The aggregate's own jar grew from 456 KB to 779 KB, nearly all
+> of it `AiServices` code under `dev/langchain4j/service`.
+
 One wording note while re-reading the row: "and nothing else" was accurate at M0 and reads
 as of M0. `slf4j-api` became a *declared* dependency at M1
 ([ADR-0028](../adr/0028-core-logs-through-slf4j-api.md)) — it was already present
