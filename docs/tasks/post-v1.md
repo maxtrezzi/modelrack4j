@@ -7471,7 +7471,7 @@ a fixed Jackson, so this is the decision carried out, not changed. Its status st
   as root. `dev` at `9200eb2`, built in a separate worktree, gives the same 358 and the same
   two skips, and the same 13 javadoc warnings, so the bump changes no test.
 - `DependencyConvergence`: passed in all 20 enforcer executions, with no `jspecify` pin.
-- `build/check-docs.py`: clean, 67 ADRs and 83 tracked markdown files.
+- `build/check-docs.py`: clean, 68 ADRs and 84 tracked markdown files.
 - PIT on core: **322 mutants, 314 killed, 1 timed out, 6 survived, 1 uncovered**, line coverage
   808/845, 5 min 24 s. The eight not killed are the eight P54 lists. `dev` at `9200eb2`, run the
   same way on the same machine, gives the same counts, the same coverage and the same eight, so
