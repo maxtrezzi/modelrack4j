@@ -7122,7 +7122,7 @@ it is back at `2026-10-28T00:00:00Z`.
 
 ### P61 — LangChain4j 1.25.0, which fixes GHSA-3465-jj5v-v897
 
-**Status:** In progress — target 0.5.0; the live run and the advisory question wait for the owner · **Branch:** `claude/busy-cori-uvmtan` · no ADR ·
+**Status:** In progress — target 0.5.0; the live run waits for the owner · **Branch:** `claude/busy-cori-uvmtan` · no ADR ·
 **Raised by:** the owner on 2026-12-19, as a release to make soon
 
 #### Why now
@@ -7266,7 +7266,8 @@ alarm. So the CHANGELOG entry for `0.5.0`:
 
 The GitHub release of `0.5.0` carries the same note. Whether to also publish a security
 advisory on this repository, pointing to LangChain4j's, is a question for the owner:
-Dependabot would show it to applications that depend on modelrack4j.
+Dependabot would show it to applications that depend on modelrack4j. The owner answered no on
+2026-12-20; see *The owner's answers*.
 
 #### Documentation
 
@@ -7492,7 +7493,25 @@ a fixed Jackson, so this is the decision carried out, not changed. Its status st
   the enums stays two. `mvn -pl modelrack4j-provider-openai,modelrack4j-examples -am verify` is
   green: it compiles the IT, and `CatalogTest` validates the new block, which shows the block is
   well formed and nothing more. The owner continues on this branch locally, for the live run.
-- **The repository advisory:** the owner asked what it means; still open.
+- **No security advisory on this repository**, now or after `0.5.0`. The CHANGELOG and the
+  GitHub release of `0.5.0` carry the notice. The reasons weighed:
+  - the vulnerable code is LangChain4j's, not this library's. `langchain4j-ollama` and
+    `langchain4j-google-ai-gemini` are in the dependency tree of every application that uses
+    those providers, so once GitHub reviews LangChain4j's advisory, Dependabot and OSV report it
+    to those applications anyway. A second advisory would give them two alerts for one problem;
+  - it would not arrive sooner: a repository advisory reaches the GitHub Advisory Database, and
+    with it Dependabot, only after a GitHub review, the step LangChain4j's has been waiting on
+    since 2026-12-11;
+  - until `0.5.0` there is no fixed modelrack4j version to name; the fix before it is the BOM
+    recipe in the CHANGELOG;
+  - `0.4.0` did the same for Jackson's seven advisories (ADR-0065): the CHANGELOG, no advisory.
+    `gh api repos/maxtrezzi/modelrack4j/security-advisories` returned an empty list on
+    2026-12-20, so this repository has never published one.
+
+  The argument on the other side, weighed and not taken: an advisory reaches a user who does not
+  read the CHANGELOG. Publishing it after `0.5.0`, with `0.5.0` as the fixed version, was offered
+  for that reason and declined. GitHub's own documentation was not re-read for this: this
+  session's network does not reach `docs.github.com`.
 
 #### Waiting on the owner
 
@@ -7500,7 +7519,4 @@ a fixed Jackson, so this is the decision carried out, not changed. Its status st
   because the model does not exist, `gpt-6.1-terra` is the name to change. When the run passes,
   the Date column of the six **Module** rows in `docs/manual/providers.md` moves to the run's
   day, because that column is the last time the integration test ran.
-- **Whether to publish a security advisory on this repository** that points to LangChain4j's,
-  so that Dependabot shows it to applications that depend on modelrack4j. Note that Dependabot
-  reads the GitHub Advisory Database, which does not list LangChain4j's advisory yet either.
 - **The release.** `README.md` line 219 changes with the dependency snippets, as above.
