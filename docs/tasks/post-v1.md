@@ -7122,7 +7122,7 @@ it is back at `2026-10-28T00:00:00Z`.
 
 ### P61 — LangChain4j 1.25.0, which fixes GHSA-3465-jj5v-v897
 
-**Status:** In progress — target 0.5.0; the live run and two questions wait for the owner · **Branch:** `claude/busy-cori-uvmtan` · no ADR ·
+**Status:** In progress — target 0.5.0; the live run and the advisory question wait for the owner · **Branch:** `claude/busy-cori-uvmtan` · no ADR ·
 **Raised by:** the owner on 2026-12-19, as a release to make soon
 
 #### Why now
@@ -7344,7 +7344,8 @@ deprecated. The two Mistral options are not exposed, like the caching options in
 the sources jar's Javadoc says *"OpenAI shuts this model down on 2026-12-11"*, naming
 `GPT_6_1_TERRA` (`gpt-6.1-terra`) as the replacement for `gpt-5-mini`. `gpt-5-mini` is the model
 of `OpenAiProviderIT` and of the OpenAI row in `catalog.conf` and `docs/manual/providers.md`.
-Not changed here without a live run; see *Waiting on the owner*. The other IT models are fine by
+The first commit left it alone without a live run; the owner then chose the replacement, and the
+three places now name `gpt-6.1-terra` (see *The owner's answers*). The other IT models are fine by
 the enums: `claude-sonnet-4-6` and `mistral-small-latest` are present and not deprecated,
 `glm-5.3` is still not in `ChatCompletionModel`, and the Gemini module ships no enum.
 `AnthropicChatModelName.CLAUDE_OPUS_4_5_20251101` is deprecated, retiring on 2027-01-22, and
@@ -7451,7 +7452,8 @@ the CHANGELOG, which differ from what this entry planned:
   `1.25.0`, and points to the CHANGELOG. **It changes at the release, with the snippets.**
 - `AGENTS.md`: line 21 stays — it tells what `0.4.0` shipped — and a sentence after it says
   `dev` is on `1.25.0`; line 305 now says `1.25.0`, still true for both models, and adds the
-  `gpt-5-mini` finding; the `jspecify` sentence adds that the two still agree at `1.25.0`; the
+  `gpt-5-mini` finding, and later its replacement; the `jspecify` sentence adds that the two
+  still agree at `1.25.0`; the
   Jackson paragraph is rewritten, because the entries it described are gone, and the SLF4J
   sentence is corrected as above. M0's block carries the new measurement.
 
@@ -7480,13 +7482,24 @@ a fixed Jackson, so this is the decision carried out, not changed. Its status st
 - **Not run: `mvn -Pintegration verify`.** This container has no provider key and no Ollama
   server. It costs money and needs the owner's machine.
 
+#### The owner's answers (2026-12-20)
+
+- **The pull request waits until the item is finished**, live run included.
+- **`gpt-5-mini` is replaced by `gpt-6.1-terra`**, the name the deprecation Javadoc gives, in
+  `OpenAiProviderIT`, `catalog.conf` and `docs/manual/providers.md`. The CHANGELOG's enum item
+  says so, because an application's own configuration can name the same model. `gpt-6.1-terra`
+  is in `OpenAiChatModelName` at `1.25.0` and not deprecated, so the count of IT models outside
+  the enums stays two. `mvn -pl modelrack4j-provider-openai,modelrack4j-examples -am verify` is
+  green: it compiles the IT, and `CatalogTest` validates the new block, which shows the block is
+  well formed and nothing more. The owner continues on this branch locally, for the live run.
+- **The repository advisory:** the owner asked what it means; still open.
+
 #### Waiting on the owner
 
-- **The live run**, `mvn -Pintegration verify`, with the six ITs. Expect `OpenAiProviderIT` to
-  fail if `gpt-5-mini` is really shut down (above).
-- **Whether to replace `gpt-5-mini`**, in `OpenAiProviderIT`, `catalog.conf` and
-  `docs/manual/providers.md`, and with what. LangChain4j names `gpt-6.1-terra`; only a live run
-  shows it works.
+- **The live run**, `mvn -Pintegration verify`, with the six ITs. If `OpenAiProviderIT` fails
+  because the model does not exist, `gpt-6.1-terra` is the name to change. When the run passes,
+  the Date column of the six **Module** rows in `docs/manual/providers.md` moves to the run's
+  day, because that column is the last time the integration test ran.
 - **Whether to publish a security advisory on this repository** that points to LangChain4j's,
   so that Dependabot shows it to applications that depend on modelrack4j. Note that Dependabot
   reads the GitHub Advisory Database, which does not list LangChain4j's advisory yet either.

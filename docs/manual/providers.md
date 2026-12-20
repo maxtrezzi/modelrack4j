@@ -107,7 +107,7 @@ for.
 
 ```hocon
 llm {
-  OPENAI    { provider = openai,    api-key = ${OPENAI_API_KEY},    model-name = "gpt-5-mini" }
+  OPENAI    { provider = openai,    api-key = ${OPENAI_API_KEY},    model-name = "gpt-6.1-terra" }
   ANTHROPIC { provider = anthropic, api-key = ${ANTHROPIC_API_KEY}, model-name = "claude-sonnet-4-6" }
   GEMINI    { provider = gemini,    api-key = ${GEMINI_API_KEY},    model-name = "gemini-3.6-flash" }
   GLM       { provider = glm,       api-key = ${ZHIPU_API_KEY},     model-name = "glm-5.3" }

@@ -310,7 +310,9 @@ use — `gemini-3.6-flash` and `glm-5.3` — are outside upstream's enums at `1.
 still exists. It cost two stale IDs the first time it ran (P6). An enum can still warn you: at
 `1.25.0`, `OpenAiChatModelName.GPT_5_MINI` is deprecated for removal, and its Javadoc says
 OpenAI shut `gpt-5-mini` down on 2026-12-11 — the model `OpenAiProviderIT` and `catalog.conf`
-name (P61).
+named until P61 moved them to `gpt-6.1-terra`, the replacement that Javadoc names. A deprecation
+is the vendor's word passed on by LangChain4j, so the new name is confirmed only when the live
+run answers.
 
 ## Architecture: the load-bearing constraints
 

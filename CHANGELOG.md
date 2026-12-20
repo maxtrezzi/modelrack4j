@@ -43,7 +43,11 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   - **Constants for retired models are removed from, or deprecated in, `OpenAiChatModelName`,
     `AnthropicChatModelName` and `MistralAiChatModelName`** (1.24.0, #6942; 1.25.0, #7353 and
     #7461). This library passes `model-name` to the provider as a string, so this matters only if
-    your own code uses those enums.
+    your own code uses those enums. A retired model fails with any version of this library,
+    though: LangChain4j's Javadoc says that OpenAI shut down `gpt-5-mini` on 2026-12-11, and
+    names `gpt-6.1-terra` in its place, so the OpenAI example in the
+    [provider catalogue](docs/manual/providers.md) now uses `gpt-6.1-terra`. If your
+    configuration names `gpt-5-mini`, check it against OpenAI's list of models.
 
 ### Security
 
