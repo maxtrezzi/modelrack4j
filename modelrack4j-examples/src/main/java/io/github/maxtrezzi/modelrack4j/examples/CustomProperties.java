@@ -72,7 +72,7 @@ public final class CustomProperties {
               SL {
                 provider = openai
                 api-key = "unused-no-request-is-sent"
-                model-name = "gpt-5.1-mini"
+                model-name = "gpt-6.1-terra"
                 custom-properties { prompt-id = "support-v3", max-retries = 3 }
               }
               SH {

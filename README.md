@@ -486,7 +486,7 @@ business understanding — which prompt template, how many retries, when to esca
 llm.SUPPORT {
   provider = openai
   api-key = ${OPENAI_API_KEY}
-  model-name = "gpt-5.1-mini"
+  model-name = "gpt-6.1-terra"
 
   custom-properties { prompt-id = "support-v3", max-retries = 3 }
 }

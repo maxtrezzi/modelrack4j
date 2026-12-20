@@ -7501,6 +7501,19 @@ a fixed Jackson, so this is the decision carried out, not changed. Its status st
   the enums stays two. `mvn -pl modelrack4j-provider-openai,modelrack4j-examples -am verify` is
   green: it compiles the IT, and `CatalogTest` validates the new block, which shows the block is
   well formed and nothing more. The owner continues on this branch locally, for the live run.
+- **`gpt-5.1-mini` is replaced by `gpt-6.1-terra` too.** It is not a model: OpenAI's
+  `/v1/models`, read with the owner's key on 2026-12-20, lists `gpt-5.1` and `gpt-5.1-2025-11-13`
+  and no `gpt-5.1-mini`, and `OpenAiChatModelName` has no such constant at `1.22.0` or at
+  `1.25.0`. It came in with P19 and P20 and stayed through #59, in `README.md`, the reference's
+  *Custom properties* example, `CustomProperties` and `DatabaseSource`. The two examples send no
+  request, so there it was only wrong; the README and the reference show it as a block a reader
+  copies, and that block would fail on its first call. The same listing confirms every other name
+  the ITs and examples use against OpenAI, Anthropic, Gemini and Mistral (`gpt-5.1`,
+  `gpt-6.1-terra`, `claude-sonnet-5`, `claude-sonnet-4-6`, `gemini-3.6-flash`,
+  `mistral-small-latest`). After the change `./run-database.sh` and `./run-properties.sh` are
+  green, and so were `./run-atomic.sh`, `./run-swap.sh` (two real requests), `./run-local.sh`
+  (Ollama, `tinyllama`) and `./run-council.sh` (one question, three answers) on the new jars;
+  `./run-chat.sh` was not run, being an interactive menu over the same `examples.conf`.
 - **No security advisory on this repository**, now or after `0.5.0`. The CHANGELOG and the
   GitHub release of `0.5.0` carry the notice. The reasons weighed:
   - the vulnerable code is LangChain4j's, not this library's. `langchain4j-ollama` and
