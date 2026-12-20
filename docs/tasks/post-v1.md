@@ -7122,7 +7122,7 @@ it is back at `2026-10-28T00:00:00Z`.
 
 ### P61 — LangChain4j 1.25.0, which fixes GHSA-3465-jj5v-v897
 
-**Status:** In progress — target 0.5.0; the live run waits for the owner · **Branch:** `claude/busy-cori-uvmtan` · ADR-0068 ·
+**Status:** Done — target 0.5.0; live run green on 2026-12-20 without GLM, whose account has no tokens left · **Branch:** `claude/busy-cori-uvmtan` · ADR-0068 ·
 **Raised by:** the owner on 2026-12-19, as a release to make soon
 
 #### Why now
@@ -7480,8 +7480,16 @@ a fixed Jackson, so this is the decision carried out, not changed. Its status st
   322 mutants here, one more than P59's 321, so that difference belongs to the machine too.
 - `./run-atomic.sh` and `./run-database.sh` against the new jars: both green, neither contacts a
   provider.
-- **Not run: `mvn -Pintegration verify`.** This container has no provider key and no Ollama
-  server. It costs money and needs the owner's machine.
+- **`mvn -Pintegration verify`, run on the owner's machine on 2026-12-20: green, five of the six
+  ITs.** GLM's was skipped on purpose, with `ZHIPU_API_KEY` unset, because the owner's z.ai
+  account has no tokens left; a run with the key set would fail on the account, not on the
+  code. Ollama 0.17.5 in its local container, `OLLAMA_MODEL=tinyllama`. OpenAI 6.9 s,
+  Anthropic 3.2 s, Gemini 56.1 s, Ollama 0.6 s, Mistral 2.5 s; the log shows no retry and no
+  error for Gemini, so the time is the service's. The offline tests in the same run: 358, none
+  skipped, because the read-only tests skip only as root. **OpenAI answers on `gpt-6.1-terra`**,
+  so the name the deprecation Javadoc gave is a real model. `glm-5.3` is unchecked by this run,
+  and GLM's row in `docs/manual/providers.md` keeps its date of 2026-10-27; the other five move
+  to 2026-12-20.
 
 #### The owner's answers (2026-12-20)
 
@@ -7526,8 +7534,6 @@ a fixed Jackson, so this is the decision carried out, not changed. Its status st
 
 #### Waiting on the owner
 
-- **The live run**, `mvn -Pintegration verify`, with the six ITs. If `OpenAiProviderIT` fails
-  because the model does not exist, `gpt-6.1-terra` is the name to change. When the run passes,
-  the Date column of the six **Module** rows in `docs/manual/providers.md` moves to the run's
-  day, because that column is the last time the integration test ran.
+- **The live run** — done on 2026-12-20, see *Verified*. GLM's IT runs again when the z.ai
+  account has tokens; until then `glm-5.3` is checked only by the run of 2026-10-27.
 - **The release.** `README.md` line 219 changes with the dependency snippets, as above.

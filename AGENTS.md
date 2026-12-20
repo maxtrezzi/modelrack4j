@@ -311,8 +311,8 @@ still exists. It cost two stale IDs the first time it ran (P6). An enum can stil
 `1.25.0`, `OpenAiChatModelName.GPT_5_MINI` is deprecated for removal, and its Javadoc says
 OpenAI shut `gpt-5-mini` down on 2026-12-11 — the model `OpenAiProviderIT` and `catalog.conf`
 named until P61 moved them to `gpt-6.1-terra`, the replacement that Javadoc names. A deprecation
-is the vendor's word passed on by LangChain4j, so the new name is confirmed only when the live
-run answers.
+is the vendor's word passed on by LangChain4j, so the new name was confirmed only when the live
+run answered, on 2026-12-20.
 
 ## Architecture: the load-bearing constraints
 
