@@ -7598,3 +7598,72 @@ and `git diff origin/dev main` was empty.
   release and pin note, and `AGENTS.md`'s Project state move to `0.5.0`;
 - `dev` returns to `0.6.0-SNAPSHOT` with `[Unreleased]` reopened in `CHANGELOG.md` and
   `project.build.outputTimestamp` kept at `2026-12-20T00:00:00Z`.
+
+### P63 — Key rules: reject, ignore, force or default a configuration key
+
+**Status:** Not started — target 0.6.0 · **Branch:** `task/p63-key-policy` · [ADR-0069](../adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) (Proposed) · no other ADR
+**Raised by:** the owner on 2026-12-18
+
+#### Why
+
+An application sometimes needs to say what its configuration files may not contain, or what to
+use when they are silent. The owner gave two cases. A model rejects a `temperature` other than
+its default, and today the error arrives at the first request. An application needs request
+logging off, whatever a file says, because the requests hold personal data.
+
+The only way to refuse a value today is a custom properties handler. It receives the finished
+`LlmConfig` and cannot tell a value the file wrote from a default. ADR-0069 decides the shape:
+rules are declared in code, they run on the raw block before the library's defaults, and their
+effects are visible on the bundle. This entry plans the work.
+
+#### What is already known
+
+Read on `dev` at `d7f9f8b` on 2026-12-21:
+
+- `SnapshotLoader` builds each block as `LlmConfig.fromBlock(name, block.toConfig().withFallback(defaults))`,
+  at about line 160. The rules must run before `withFallback(defaults)`.
+- `LlmBundle` is a public record with six components. The repository constructs it in one place,
+  `SnapshotLoader`, at about line 271.
+- `LlmRegistry.Builder` has no policy method. `keyPolicy(KeyPolicy)` is new.
+- No code converts a Java value to a HOCON value yet. The conversion is new code.
+- The reuse check is `carried.config().equals(config)`. After this work it must also compare the effects.
+
+#### What to do
+
+1. **Decide ADR-0069.** The owner accepts it, or changes it. On acceptance its status becomes
+   `Accepted`, and ADR-0006 gets an `Amends` line.
+2. **Add the types** to the core package: `KeyPolicy` with its `Builder`, `PolicyRule`,
+   `BlockScope`, `KeyRule`, `ConfigKey`, `PolicyEffect` and `Effect`. The names are provisional.
+   Check them against the package and the glossary before writing.
+3. **Apply the policy** to each raw block in `SnapshotLoader`, before `withFallback(defaults)`.
+4. **Add `policyEffects()` to `LlmBundle`.** This changes the canonical constructor of a public
+   record. Record the break under *Changed* in the CHANGELOG, and check whether any test or
+   example builds a bundle by hand.
+5. **Add `LlmRegistry.Builder.keyPolicy(KeyPolicy)`**, with `KeyPolicy.none()` as the default.
+6. **Convert rule values** with `ConfigValueFactory`. A `Duration` becomes a HOCON duration in
+   milliseconds, not `java.time` text. Test each type.
+7. **Reject an unreachable rule in `build()`** (ADR-0069, point 5). Test it.
+8. **Test offline, with no provider.** One test per action per scope. A `REJECT` on a reload
+   leaves the previous snapshot live. A `store` of a text that violates `REJECT` is refused. A
+   registry with no policy gives the same bundles as before. A reload that changes only an effect
+   rebuilds the bundle. The existing tests pass without edits, except where one names the bundle
+   constructor.
+9. **Document it.** A section on key rules in part 2 of the manual. The `temperature is deprecated
+   for this model` row of the error table gets the `REJECT` rule as its prevention. One paragraph
+   in the architecture section of this file, pointing to ADR-0069.
+10. **Run the mutation tests by hand** on core, on a tree that has stopped moving (ADR-0043).
+11. **No live run.** Nothing in this entry calls a model, so the integration tests do not change.
+
+#### Open for the owner
+
+- **Secrets in messages** (ADR-0069, point 9). A `WARN` or an error for `api-key` or `memory`
+  prints no value. Confirm.
+- **When effects are recorded** (ADR-0069, point 6). `FORCED` whenever the rule applies. `IGNORED`
+  only when the file set the key. `DEFAULTED` only when the file did not. Confirm.
+- **Level of `DEFAULTED`.** Logged at `DEBUG`, or not logged. Confirm.
+- **`memory` in the first version** as `REJECT` and `IGNORE` only. Confirm.
+- **The names.** `KeyPolicy`, `KeyRule`, `ConfigKey` and `BlockScope` are provisional.
+
+#### Verified
+
+Nothing yet. This entry is a plan, and no code on this branch has been built or run.
