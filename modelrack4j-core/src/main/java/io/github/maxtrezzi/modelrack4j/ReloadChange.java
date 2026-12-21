@@ -33,7 +33,8 @@ import java.util.TreeSet;
  * <p>The sets are disjoint, sorted, and unmodifiable. A reload that resolves to the same
  * configuration produces no change object at all, because nothing is swapped.
  *
- * @param updated names present before and after, whose configuration differs
+ * @param updated names present before and after, whose configuration differs, or whose key
+ *     rules changed something different ({@link LlmBundle#policyEffects()})
  * @param added names that did not exist before this reload
  * @param removed names that no longer exist; {@link LlmRegistry#get(String)} now throws for
  *     these
@@ -57,7 +58,8 @@ public record ReloadChange(Set<String> updated, Set<String> added, Set<String> r
     }
 
     /**
-     * Diffs two snapshots by record equality on the parsed configuration.
+     * Diffs two snapshots by record equality on the parsed configuration and on the effects of
+     * the key rules (ADR-0069).
      *
      * @param before the live snapshot
      * @param after the staged snapshot
@@ -75,7 +77,11 @@ public record ReloadChange(Set<String> updated, Set<String> added, Set<String> r
             LlmBundle<?> previous = before.get(entry.getKey());
             if (previous == null) {
                 added.add(entry.getKey());
-            } else if (!previous.config().equals(entry.getValue().config())) {
+            } else if (!previous.config().equals(entry.getValue().config())
+                    || !previous.policyEffects().equals(entry.getValue().policyEffects())) {
+                // The effects too: a file that stops setting an ignored key parses to the same
+                // configuration, but the bundle no longer reports IGNORED, and a reload that
+                // swapped nothing would leave the old report live.
                 updated.add(entry.getKey());
             }
         }

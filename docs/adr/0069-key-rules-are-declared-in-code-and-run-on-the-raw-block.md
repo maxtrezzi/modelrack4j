@@ -1,9 +1,9 @@
 # ADR-0069: Key rules are declared in code and run on the raw block, before the defaults
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Supersedes:** —
-- **Amends:** —
+- **Amends:** [ADR-0006](0006-named-configurations-with-per-name-diffing.md) — the per-name diff also compares the effects of the key rules
 
 ## Context
 
@@ -70,17 +70,19 @@ Alternatives considered and rejected:
 
 3. **Keys a rule may not touch.** `provider` and `model-name` decide the scope, so a rule on
    them would be circular. `description` changes nothing in the model. `custom-properties`
-   belongs to the application through `CustomPropertiesHandler`. `memory` accepts only `reject`
-   and `ignore` in the first version, because its values are sub-blocks with several variants.
+   belongs to the application through `CustomPropertiesHandler`. `memory` accepts all four
+   actions. Its value is a `MemoryConfig`, and a `force` replaces the file's whole `memory` block:
+   it does not merge with it, because fields of two variants cannot be mixed.
 
 4. **The rules run on the raw block.** For each block, after the layers are merged, and before
    the library's defaults are added and `LlmConfig.fromBlock` runs, the policy is applied to the
    block as written.
 
 5. **The first matching rule decides, per key.** Rules are checked in declaration order, and
-   for a key the first rule whose scope matches applies. `build()` rejects a rule that can never
-   match: a rule on a key that an earlier `allBlocks` rule covers, or that an earlier rule with an
-   equal `provider` or `blockName` covers. Overlaps between model-name globs are not checked.
+   for a key the first rule whose scope matches applies. The builder rejects a rule that can
+   never match, with an `IllegalArgumentException` when the rule is added: a rule on a key that an
+   earlier `allBlocks` rule covers, or that an earlier rule with an equal scope covers. Overlaps
+   between different model-name globs are not checked.
 
 6. **The four actions.**
    - `REJECT`: if the file sets the key, loading fails with a `ConfigValidationException` that
@@ -92,24 +94,28 @@ Alternatives considered and rejected:
      the key, the provider's own value applies, which for `temperature` means no value is sent.
    - `FORCE(v)`: the key gets the value `v`. The effect `FORCED` is recorded whenever the rule
      applies. A `WARN` is logged when the file set a different value.
-   - `DEFAULT(v)`: if the file does not set the key, the key gets `v` and the effect `DEFAULTED`
-     is recorded. If the file sets it, nothing happens.
+   - `DEFAULT(v)`: if the file does not set the key, the key gets `v`, the effect `DEFAULTED`
+     is recorded, and a `DEBUG` line is logged. If the file sets it, nothing happens.
+   - A key is "set by the file" when the merged layers hold it. A key cleared with `= null` in a
+     higher layer is not set. The library's own defaults, such as `timeout = 60s`, are not set
+     by the file, because they are merged after the rules run.
 
 7. **Rule values are validated like written values.** A `FORCE` or `DEFAULT` value is converted
    to a HOCON value and then goes through `LlmConfig.fromBlock` and the factory's validation, as
-   a value from the file does. A `Duration` is converted to a form HOCON reads, not to
-   `java.time` text, because `PT30S` is not a HOCON duration.
+   a value from the file does. A `Duration` is written in nanoseconds, a form HOCON reads with
+   no loss, not as `java.time` text, because `PT30S` is not a HOCON duration. The value carries
+   the rule as its origin, so a validation error names the rule instead of a file and line.
 
 8. **Effects are recorded on the bundle.** `LlmBundle` gains `policyEffects()`, a list of
    `PolicyEffect`, each with the `ConfigKey` and an `Effect` (`IGNORED`, `FORCED` or `DEFAULTED`).
    An effect never carries a value. Bundle reuse on reload compares the configuration and the
-   effects, so a change that only alters an effect rebuilds the bundle.
-   On acceptance this record amends the reuse check of ADR-0006, which compared the
-   configuration only, and ADR-0006's status line is changed then, not now.
+   effects, so a change that only alters an effect rebuilds the bundle, and `ReloadChange`
+   reports the name as updated. This amends the reuse check of ADR-0006, which compared the
+   configuration only.
 
 9. **Secret values are never printed.** For `api-key` and `memory`, neither a log message nor a
-   load error contains the value, whether it came from the file or from a rule. *The owner has
-   not yet confirmed this point.*
+   load error written by the rules contains the value, whether it came from the file or from a
+   rule. For the other keys, the `WARN` of a `force` prints both values.
 
 10. **The policy is fixed at build.** Reload and `store` validate the new text with the same
     policy. A `store` that violates a `REJECT` is refused, like any invalid text (P20).
@@ -119,19 +125,23 @@ Alternatives considered and rejected:
 - An application can state what its files may not contain, and the file's author gets the error
   at load time, not at the first request. A rule that is silently wrong (an unreachable rule, a
   forced value that is invalid) is caught at build time or by the library's own validation.
-- The library gains eight public types in core: `KeyPolicy` and its builder, `PolicyRule`,
-  `BlockScope`, `KeyRule`, `ConfigKey`, `PolicyEffect` and `Effect`. Core's compile dependencies
-  do not change (ADR-0005).
-- `LlmBundle` is a public record, and a new component changes its canonical constructor. Inside
-  the repository only `SnapshotLoader` builds one. Any caller outside it that builds a bundle
-  by hand breaks, and the CHANGELOG records that.
+- The library gains five public types in core: `KeyPolicy` (with `KeyPolicy.Builder`),
+  `BlockScope`, `KeyRule` (with `KeyRule.Action`), `ConfigKey` and `PolicyEffect` (with
+  `PolicyEffect.Effect`). A rule is a package-private record. Core's compile dependencies do not
+  change (ADR-0005).
+- `LlmBundle` is a public record, and `policyEffects` is a new last component, which changes its
+  canonical constructor. The previous six-argument constructor is kept and gives an empty list,
+  so a caller who builds a bundle by hand still compiles. Its `equals` now also compares the
+  effects.
 - Reuse on reload is slightly more costly to reason about: the bundle is equal only when both the
   configuration and the effects are equal. The effects contain no value, so changing a value of
   an ignored key does not rebuild anything.
 - A `WARN` is logged when a block is built, not on every reload. A block that is reused logs
-  nothing again, which is the same rule as for any other rebuild.
+  nothing again, which is the same rule as for any other rebuild. The lines are written only
+  once the whole snapshot is built, so a rejected reload does not log rules for bundles it
+  discards.
 - Do not "simplify" the order. Applying the rules after the defaults removes the only
   information `DEFAULT` and `REJECT` have.
 - Do not add a rules section to the configuration file format. Its absence is the protection.
-- `ModelName` globs may overlap without an error. The order decides, and the rule is visible in
+- Model-name globs may overlap without an error. The order decides, and the rule is visible in
   the code, which is where it is written.

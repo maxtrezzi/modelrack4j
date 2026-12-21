@@ -7601,7 +7601,7 @@ and `git diff origin/dev main` was empty.
 
 ### P63 — Key rules: reject, ignore, force or default a configuration key
 
-**Status:** Not started — target 0.6.0 · **Branch:** `task/p63-key-policy` · [ADR-0069](../adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) (Proposed) · no other ADR
+**Status:** Done, not yet merged — target 0.6.0 · **Branch:** `task/p63-key-policy` · [ADR-0069](../adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) (Accepted, amends ADR-0006) · no other ADR
 **Raised by:** the owner on 2026-12-18
 
 #### Why
@@ -7654,16 +7654,78 @@ Read on `dev` at `d7f9f8b` on 2026-12-21:
 10. **Run the mutation tests by hand** on core, on a tree that has stopped moving (ADR-0043).
 11. **No live run.** Nothing in this entry calls a model, so the integration tests do not change.
 
-#### Open for the owner
+#### The owner's answers, 2026-12-21
 
-- **Secrets in messages** (ADR-0069, point 9). A `WARN` or an error for `api-key` or `memory`
-  prints no value. Confirm.
-- **When effects are recorded** (ADR-0069, point 6). `FORCED` whenever the rule applies. `IGNORED`
-  only when the file set the key. `DEFAULTED` only when the file did not. Confirm.
-- **Level of `DEFAULTED`.** Logged at `DEBUG`, or not logged. Confirm.
-- **`memory` in the first version** as `REJECT` and `IGNORE` only. Confirm.
-- **The names.** `KeyPolicy`, `KeyRule`, `ConfigKey` and `BlockScope` are provisional.
+- **Secrets in messages:** never printed, for `api-key` and `memory`. As proposed.
+- **When effects are recorded:** as proposed. `FORCED` whenever the rule applies, `IGNORED` only
+  when the file set the key, `DEFAULTED` only when it did not.
+- **Level of `DEFAULTED`:** `DEBUG`.
+- **`memory`:** all four actions in the first version, not only `REJECT` and `IGNORE`. The value
+  is the existing public `MemoryConfig`, so no new type is needed. A `force` replaces the file's
+  whole `memory` block; it does not merge, because fields of two variants cannot be mixed.
+- **The names:** `KeyPolicy`, `KeyRule`, `ConfigKey`, `BlockScope` and `PolicyEffect` stay.
+
+ADR-0069 is `Accepted` with these answers, and ADR-0006's status line names the amendment.
+
+#### What was done
+
+- **Five public types** in the core package: `KeyPolicy` (with `Builder`), `KeyRule` (with
+  `Action`), `ConfigKey`, `BlockScope`, `PolicyEffect` (with `Effect`). `PolicyRule` is a
+  package-private record inside `KeyPolicy`, so the plan's eight public types became five.
+- **The builder has `forAll`, `forProvider`, `forBlock` and `forModel`**, plus
+  `rule(BlockScope, ConfigKey, KeyRule)`. An unreachable rule is refused when it is added, with
+  an `IllegalArgumentException`, not at `build()`: the stack trace then points at the line that
+  added it. An identical model-name glob counts as the same scope.
+- **`SnapshotLoader`** applies the policy to `block.toConfig()` before `withFallback(defaults)`.
+  The log lines are written only after the whole snapshot is built.
+- **`LlmBundle`** has `policyEffects` as its last component. The six-argument constructor is
+  kept and gives an empty list, so the break the plan expected for callers who build a bundle by
+  hand does not happen. No test or example built one by hand.
+- **`ReloadChange.between` also compares the effects.** The plan did not list this. Without it,
+  a file that stops setting an ignored key parsed to the same configuration, the rebuilt bundle
+  was dropped because the reload saw no change, and the old `IGNORED` report stayed live. A
+  test covers it.
+- **A `Duration` is written in nanoseconds**, not milliseconds as the plan said, so that
+  `Duration.ofMillis(1500)` or a sub-millisecond value is not rounded. Every rule value carries
+  the rule as its origin, so a validation error names the rule.
+- **Documentation:** a *Key rules* section in part 2 of the manual, a builder row, the bundle and
+  `PolicyEffect` in *Records*, two `KeyPolicy` rows in *Logging*, and three rows in
+  *Troubleshooting*, including the `REJECT` prevention on the `temperature is deprecated` row.
+  The architecture paragraph went to `AGENTS.md`, where that section is, not to this file.
+- **CHANGELOG** under *Unreleased*: *Added* for the rules, *Changed* for the bundle component and
+  for the reload report.
+
+- **`KeyPolicy.isEmpty()` was removed before merge.** Nothing used it, and the mutation run
+  showed that no test could tell its answer apart.
+
+#### Mutation tests, 2026-12-21
+
+PIT on the eight new and changed classes (`KeyPolicy*`, `KeyRule*`, `ConfigKey*`,
+`BlockScope*`, `PolicyEffect*`, `LlmBundle*`, `ReloadChange*`, `SnapshotLoader*`), on the
+final tree, with the module's own configuration and `-DtargetClasses` narrowed to them:
+
+- **First run: 33 mutants not killed** — 25 survived, 8 with no coverage. Almost all were in the
+  log messages: whether a `force` warns, the text of the warning, and whether a secret is left
+  out of it. No test read a message, because core's tests bind no SLF4J provider.
+- **The fix:** nine tests that call `KeyPolicy.apply` directly and read the messages it returns,
+  including one that a forced `api-key` and a forced `memory` print neither value.
+- **Second run: 170 mutants, 166 killed, test strength 98%, no mutant without coverage.** The
+  four survivors are accepted:
+  - `SnapshotLoader.load`, the call that writes the collected lines, and the `WARN`/`DEBUG`
+    branch in `Applied.log`: they write to SLF4J, which core's tests do not bind. What is
+    written is tested; that it reaches a binding is SLF4J's part.
+  - `BlockScope.hashCode` returning `0`: a legal hash. Equality is tested.
+  - `BlockScope.stringAt` returning `""` for a value that is not text: equivalent, because a
+    scope's text is never blank, so `""` matches no scope, as `null` does.
 
 #### Verified
 
-Nothing yet. This entry is a plan, and no code on this branch has been built or run.
+On 2026-12-21, on this branch:
+
+- `mvn verify` from the root: BUILD SUCCESS. Core runs 297 tests, 2 skipped, of which 30 are the
+  new `KeyPolicyTest`; the six provider modules and the examples pass unchanged. No existing test
+  was edited.
+- The Javadoc build shows no warning on the new or changed types. Its 7 warnings are on
+  `ReloadFailure`, `MemoryConfig` and `ReloadChange`, and were there before.
+- `build/check-docs.py`: no problems.
+- No live run. Nothing in this entry calls a model.

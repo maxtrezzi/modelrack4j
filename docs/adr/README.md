@@ -93,7 +93,7 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0007](0007-layered-hocon-via-typesafe-config.md) | Layered HOCON via Typesafe Config as a core dependency | Accepted |
 | [0042](0042-read-configuration-from-sources-not-files.md) | Read configuration from sources, not files; the application can ask for a reload | Accepted — the write half widened by ADR-0044, the watch condition amended by ADR-0050 |
 | [0044](0044-store-a-layer-back-as-text-validated-before-it-is-stored.md) | Store a layer back as text, validated before it is stored | Accepted |
-| [0006](0006-named-configurations-with-per-name-diffing.md) | Named configurations, one merged snapshot, per-name diffing | Accepted |
+| [0006](0006-named-configurations-with-per-name-diffing.md) | Named configurations, one merged snapshot, per-name diffing | Accepted — the per-name diff amended by ADR-0069 |
 | [0032](0032-description-is-part-of-the-config-record.md) | `description` is an ordinary part of the config record | Accepted |
 | [0047](0047-redact-the-credential-from-llmconfig-tostring.md) | Redact the credential from `LlmConfig.toString()` | Accepted |
 | [0010](0010-discriminators-only-with-two-real-variants.md) | Discriminated variants only where two real variants exist today | Accepted — estimator-availability premise amended by ADR-0021 |
@@ -152,6 +152,6 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0045](0045-publish-through-the-central-portal-from-a-release-profile.md) | Publish through the Central Portal, from a `release` profile, with the last step manual | Accepted |
 | [0064](0064-scan-dependencies-for-known-vulnerabilities-as-a-required-check.md) | Scan the dependencies for known vulnerabilities, as a required check and weekly | Accepted |
 | [0068](0068-publish-no-advisory-of-our-own-for-a-vulnerability-in-a-dependency.md) | Publish no advisory of our own for a vulnerability in a dependency | Accepted |
-| [0069](0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) | Key rules are declared in code and run on the raw block, before the defaults | Proposed |
+| [0069](0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) | Key rules are declared in code and run on the raw block, before the defaults | Accepted |
 | [0061](0061-work-lands-on-dev-and-main-carries-releases.md) | Work lands on `dev`; `main` carries releases only | Accepted — the release pull request's head amended by ADR-0067 |
 | [0067](0067-a-release-pull-request-records-main-as-a-parent.md) | A release pull request records `main` as a parent | Accepted |

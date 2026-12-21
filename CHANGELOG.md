@@ -11,7 +11,41 @@ will not be held back for a major bump until the API settles at `1.0.0`.
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Key rules: an application can say, in code, what its configuration files may set.**
+  `LlmRegistry.Builder.keyPolicy(KeyPolicy)` takes an ordered list of rules. Each rule has a
+  scope (every block, a provider, a block name, or a glob on `model-name`), a key, and one of
+  four actions: `reject()`, `ignore()`, `force(value)` or `defaultTo(value)` (ADR-0069):
+
+  ```java
+  var registry = LlmRegistry.builder()
+          .configFiles(List.of(path))
+          .keyPolicy(KeyPolicy.builder()
+                  .forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())
+                  .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(false))
+                  .build())
+          .build();
+  ```
+
+  The rules run on the block as the files wrote it, before the library's defaults, so
+  `reject` and `defaultTo` can tell a key the file set from one it did not. A file cannot
+  declare or remove a rule. A `reject` that a file violates fails `build()`, a reload or a
+  `store()` with a `ConfigValidationException` that names the key, the file and line, and the
+  rule; on a reload or a store the previous configuration stays live. A forced or default value
+  goes through the same validation as a written one. What the rules changed is on the bundle,
+  in `policyEffects()`, as `IGNORED`, `FORCED` or `DEFAULTED`, without the value. The values of
+  `api-key` and `memory` are never printed. Without a policy, nothing changes.
+
+### Changed
+
+- **`LlmBundle` has a seventh component, `policyEffects`**, a `List<PolicyEffect>`, empty when
+  no key rule changed anything. The six-argument constructor is kept, so code that builds a
+  bundle by hand still compiles. `LlmBundle.equals` now also compares the effects.
+- **A reload reports a name as updated when only the effects of its key rules changed**, for
+  example when a file stops setting a key that a rule ignores. The parsed configuration is the
+  same, but the bundle's report is not, so the bundle is rebuilt. Without a policy this cannot
+  happen.
 
 ## [0.5.0] — 2026-12-20
 

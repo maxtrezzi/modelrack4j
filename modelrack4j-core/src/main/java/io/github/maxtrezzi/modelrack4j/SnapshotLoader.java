@@ -78,16 +78,21 @@ final class SnapshotLoader<T> {
     private final Function<? super LlmConfig, ? extends List<? extends ModerationModelListener>>
             moderationModelListeners;
 
+    /** The application's rules on what a block may set; never null (ADR-0069). */
+    private final KeyPolicy keyPolicy;
+
     SnapshotLoader(List<Layer> layers, CustomPropertiesHandler<T> customPropertiesHandler,
             Function<? super LlmConfig, ? extends List<? extends ChatModelListener>>
                     chatModelListeners,
             Function<? super LlmConfig, ? extends List<? extends ModerationModelListener>>
-                    moderationModelListeners) {
+                    moderationModelListeners,
+            KeyPolicy keyPolicy) {
         this.layers = List.copyOf(layers);
         this.factories = discoverFactories();
         this.customPropertiesHandler = customPropertiesHandler;
         this.chatModelListeners = chatModelListeners;
         this.moderationModelListeners = moderationModelListeners;
+        this.keyPolicy = Objects.requireNonNull(keyPolicy, "keyPolicy");
     }
 
     /**
@@ -144,6 +149,7 @@ final class SnapshotLoader<T> {
         Config defaults = ConfigLoader.defaults();
 
         Map<String, LlmBundle<T>> built = new TreeMap<>();
+        List<KeyPolicy.Applied> toLog = new ArrayList<>();
         // Sorted so that when several blocks are invalid, which one is reported is stable
         // between runs instead of following map iteration order.
         for (String name : new TreeSet<>(root.keySet())) {
@@ -156,18 +162,29 @@ final class SnapshotLoader<T> {
                         + " must be a configuration block, but is of type "
                         + value.valueType() + " (" + value.origin().description() + ")");
             }
+            // ADR-0069: the rules see the block as the layers wrote it. After the defaults
+            // are merged in, a key the file never set looks the same as one it did, and
+            // reject and defaultTo could no longer tell them apart.
+            KeyPolicy.Applied applied = keyPolicy.apply(name, block.toConfig());
             LlmConfig config =
-                    LlmConfig.fromBlock(name, block.toConfig().withFallback(defaults));
+                    LlmConfig.fromBlock(name, applied.block().withFallback(defaults));
 
-            // ADR-0006: the per-name diff is record equality on the parsed config. An
-            // unchanged block keeps its existing instance, so a reload rebuilds only what
-            // the user actually edited.
+            // ADR-0006, amended by ADR-0069: the per-name diff is record equality on the
+            // parsed config and on the effects of the key rules. An unchanged block keeps its
+            // existing instance, so a reload rebuilds only what the user actually edited.
             LlmBundle<T> carried = previous.get(name);
-            built.put(name, carried != null && carried.config().equals(config)
-                    ? carried
-                    : buildBundleReportingLinkage(config));
+            if (carried != null && carried.config().equals(config)
+                    && carried.policyEffects().equals(applied.effects())) {
+                built.put(name, carried);
+            } else {
+                built.put(name, buildBundleReportingLinkage(config, applied.effects()));
+                toLog.add(applied);
+            }
         }
 
+        // Only once the whole snapshot is built: a reload that fails on a later block
+        // publishes nothing, so it should not report rules applied to bundles it discards.
+        toLog.forEach(KeyPolicy.Applied::log);
         return Collections.unmodifiableMap(built);
     }
 
@@ -196,6 +213,7 @@ final class SnapshotLoader<T> {
      * classpath into a configuration error.
      *
      * @param config the configuration to build
+     * @param effects what the key rules changed in it
      * @return the bundle
      * @throws ConfigValidationException if the configuration is refused, or if the provider's
      *     jar does not match the classes it runs against
@@ -211,9 +229,10 @@ final class SnapshotLoader<T> {
      *     {@link #requirementOf} catches the most likely case first, with a message that names
      *     the method.
      */
-    private LlmBundle<T> buildBundleReportingLinkage(LlmConfig config) {
+    private LlmBundle<T> buildBundleReportingLinkage(
+            LlmConfig config, List<PolicyEffect> effects) {
         try {
-            return buildBundle(config);
+            return buildBundle(config, effects);
         } catch (LinkageError mismatched) {
             throw new ConfigValidationException(path(config) + ": provider '"
                     + config.provider() + "' cannot run against the classes on the classpath ("
@@ -223,7 +242,7 @@ final class SnapshotLoader<T> {
         }
     }
 
-    private LlmBundle<T> buildBundle(LlmConfig config) {
+    private LlmBundle<T> buildBundle(LlmConfig config, List<PolicyEffect> effects) {
         ProviderFactory factory = factories.get(config.provider());
         if (factory == null) {
             List<String> available = new ArrayList<>(factories.keySet());
@@ -274,7 +293,8 @@ final class SnapshotLoader<T> {
                 streamingChatModel,
                 moderationModel,
                 buildMemoryProvider(config, factory),
-                customProperties);
+                customProperties,
+                effects);
     }
 
     /**

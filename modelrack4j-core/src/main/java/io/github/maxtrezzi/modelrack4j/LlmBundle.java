@@ -19,6 +19,7 @@ import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.moderation.ModerationModel;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -44,6 +45,8 @@ import java.util.Optional;
  * @param customProperties whatever a registered {@link CustomPropertiesHandler} made of this
  *     configuration's {@code custom-properties} block, or {@code null} when none was
  *     registered — which is then the only value its type has
+ * @param policyEffects what the registry's {@link KeyPolicy} changed in this configuration,
+ *     in the order of its rules; empty when no rule changed anything (ADR-0069)
  * @param <T> what the registry's handler turns a {@code custom-properties} block into, or
  *     {@link Void} when no handler was registered
  */
@@ -53,7 +56,8 @@ public record LlmBundle<T>(
         Optional<StreamingChatModel> streamingChatModel,
         Optional<ModerationModel> moderationModel,
         Optional<ChatMemoryProvider> chatMemoryProvider,
-        T customProperties) {
+        T customProperties,
+        List<PolicyEffect> policyEffects) {
 
     /**
      * Checks that every model and provider this bundle hands out is really there.
@@ -73,6 +77,27 @@ public record LlmBundle<T>(
         Objects.requireNonNull(streamingChatModel, "streamingChatModel");
         Objects.requireNonNull(moderationModel, "moderationModel");
         Objects.requireNonNull(chatMemoryProvider, "chatMemoryProvider");
+        policyEffects = List.copyOf(Objects.requireNonNull(policyEffects, "policyEffects"));
+    }
+
+    /**
+     * Builds a bundle that no key rule changed.
+     *
+     * @param config the configuration this bundle was built from
+     * @param chatModel the chat model
+     * @param streamingChatModel the streaming model, if any
+     * @param moderationModel the moderation model, if any
+     * @param chatMemoryProvider the memory provider, if any
+     * @param customProperties the handler's object, or {@code null} when there is no handler
+     * @implNote Kept so that a caller who built a bundle by hand before {@code 0.6.0} still
+     *     compiles. {@code policyEffects} was added as the last component for the same reason.
+     */
+    public LlmBundle(LlmConfig config, ChatModel chatModel,
+            Optional<StreamingChatModel> streamingChatModel,
+            Optional<ModerationModel> moderationModel,
+            Optional<ChatMemoryProvider> chatMemoryProvider, T customProperties) {
+        this(config, chatModel, streamingChatModel, moderationModel, chatMemoryProvider,
+                customProperties, List.of());
     }
 
     /**

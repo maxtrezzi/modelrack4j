@@ -353,6 +353,16 @@ from resolution. Parse each layer **without resolving**, merge with `withFallbac
 Resolving per layer breaks mandatory `${VAR}` substitution in layered setups. This has a
 dedicated regression test; keep it.
 
+**Key rules run on the raw block, before the defaults (ADR-0069).** `SnapshotLoader` applies the
+application's `KeyPolicy` to each block after the layers are merged and before
+`withFallback(defaults)`. Do not move it after the defaults: `reject` and `defaultTo` need to
+know whether the file set a key, and once `timeout = 60s` is merged in, a key the file never
+wrote looks the same as one it did. The rules come only from code, never from a file, because a
+file that could declare them could also remove its own protection. Bundle reuse and
+`ReloadChange` compare the configuration **and** `policyEffects()`: a file that stops setting
+an ignored key parses to the same `LlmConfig`, and comparing the configuration alone left the
+old `IGNORED` report live.
+
 **A layer is a `ConfigSource`, not a file (ADR-0042).** `ConfigSource` is `id()` plus
 `text()` and names no file, path or URL, so a layer can be a database row; `ChangeNotifier`
 carries "how do I learn this changed" separately, and `FileChangeNotifier` wraps the existing

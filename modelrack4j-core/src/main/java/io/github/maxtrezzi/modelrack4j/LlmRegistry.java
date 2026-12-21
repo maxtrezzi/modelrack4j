@@ -393,8 +393,9 @@ public final class LlmRegistry<T> implements AutoCloseable {
      * reload, so a listener that reloads recurses.
      *
      * @return what changed, or empty when the reloaded configuration equals the one already
-     *     in effect. The comparison is record equality on the parsed configuration, not on
-     *     the text, so reformatting a layer changes nothing and publishes nothing.
+     *     in effect. The comparison is record equality on the parsed configuration and on
+     *     the effects of the key rules, not on the text, so reformatting a layer changes
+     *     nothing and publishes nothing.
      * @throws ConfigValidationException if a layer does not parse or does not validate
      * @throws ConfigAccessException if a layer cannot be read
      * @throws RuntimeException whatever a provider's builder threw. Nothing was swapped: the
@@ -690,6 +691,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
                 chatModelListeners;
         private Function<? super LlmConfig, ? extends List<? extends ModerationModelListener>>
                 moderationModelListeners;
+        private KeyPolicy keyPolicy = KeyPolicy.none();
 
         private Builder() {
         }
@@ -751,6 +753,31 @@ public final class LlmRegistry<T> implements AutoCloseable {
                 Function<? super LlmConfig, ? extends List<? extends ModerationModelListener>>
                         listeners) {
             this.moderationModelListeners = listeners;
+            return this;
+        }
+
+        /**
+         * Sets the application's rules on what its configuration files may set.
+         *
+         * <p>Optional; the default is {@link KeyPolicy#none()}, which leaves every block as the
+         * file wrote it. The rules are fixed here: every reload, and every
+         * {@link WritableConfigSource} store, is checked against the same policy, and a text
+         * that a {@code reject} rule forbids is refused like any invalid text (ADR-0069).
+         *
+         * <pre>{@code
+         * LlmRegistry<Void> registry = LlmRegistry.builder()
+         *         .configFiles(List.of(base))
+         *         .keyPolicy(KeyPolicy.builder()
+         *                 .forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())
+         *                 .build())
+         *         .build();
+         * }</pre>
+         *
+         * @param policy the rules, not null
+         * @return this builder
+         */
+        public Builder<T> keyPolicy(KeyPolicy policy) {
+            this.keyPolicy = Objects.requireNonNull(policy, "policy");
             return this;
         }
 
@@ -939,7 +966,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
             LlmRegistry<T> registry;
             try {
                 SnapshotLoader<T> loader = new SnapshotLoader<>(layers, customPropertiesHandler,
-                        chatModelListeners, moderationModelListeners);
+                        chatModelListeners, moderationModelListeners, keyPolicy);
                 registry = new LlmRegistry<>(layers, loader, loader.load(Map.of()));
             } catch (RuntimeException e) {
                 // A bad layer must not leave a notifier the caller thinks we took ownership

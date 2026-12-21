@@ -467,6 +467,7 @@ var registry = LlmRegistry.builder()
 | `customPropertiesHandler(...)` | Turns each block's `custom-properties` into an object of yours, and fixes the registry's type: see *[Values of your own](#values-of-your-own)*. Optional; without it the registry is an `LlmRegistry<Void>`. |
 | `chatModelListeners(...)` | Gives each configuration's chat model and streaming chat model their `ChatModelListener`s: see *[Listeners on the models](#listeners-on-the-models)*. Optional. |
 | `moderationModelListeners(...)` | The same for the moderation model, which takes a `ModerationModelListener`. Optional. |
+| `keyPolicy(KeyPolicy)` | Rules, in code, on what the files may set: see *[Key rules](#key-rules)*. Optional; the default is `KeyPolicy.none()`. |
 | `build()` | Parses, validates and builds everything, then starts the notifier if there is one. Throws `ConfigValidationException` if no layer was given, two layers share an id, any block is invalid, a block carries a key the schema does not know, a configuration is set to `null`, a listener function fails, a provider does not attach the listeners, or `watch(true)` was set and no layer is a file. A configuration that defines no names is **not** an error; `ConfigAccessException` if a layer cannot be read; `UncheckedIOException` if a directory cannot be watched. |
 
 `build()` is all-or-nothing: one bad block means no registry, not a registry missing one name.
@@ -531,6 +532,75 @@ What is guaranteed:
   checks that the model reports the listeners it was given. A provider written for a version
   before 0.4.0 does not pass them on, and the configuration is refused with a message that
   says so, instead of a listener that is never called.
+
+### Key rules
+
+An application can say, in code, what its configuration files may not set, and what to use when
+they are silent. The rules are given to the builder, so a file cannot change them (ADR-0069):
+
+```java
+KeyPolicy policy = KeyPolicy.builder()
+        .forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())
+        .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(false))
+        .forBlock("SUPPORT", ConfigKey.TEMPERATURE, KeyRule.ignore())
+        .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofSeconds(30)))
+        .build();
+
+var registry = LlmRegistry.builder()
+        .configFiles(List.of(path))
+        .keyPolicy(policy)
+        .build();
+```
+
+A rule has a scope, a key and an action.
+
+| Action | If the file sets the key | If the file does not set it | Effect on the bundle |
+|---|---|---|---|
+| `reject()` | Loading fails with a `ConfigValidationException` that names the key, the file and line, and the rule | Nothing | — |
+| `ignore()` | The key is removed, and the default applies. `WARN` | Nothing | `IGNORED`, only if the file set it |
+| `force(v)` | The key gets `v`. `WARN` if the file's value was different | The key gets `v` | `FORCED`, always |
+| `defaultTo(v)` | The file's value is kept | The key gets `v`. `DEBUG` | `DEFAULTED`, only if the file did not set it |
+
+| Scope | Covers |
+|---|---|
+| `forAll(...)` | Every block. |
+| `forProvider("openai", ...)` | The blocks whose `provider` is that id. |
+| `forBlock("SUPPORT", ...)` | The block with that name. |
+| `forModel("claude-sonnet-5*", ...)` | The blocks whose `model-name` matches the glob. `*` matches any characters, and every other character matches itself. |
+
+`rule(BlockScope, ConfigKey, KeyRule)` takes a scope made with `BlockScope` directly.
+
+The keys are the constants of `ConfigKey`: `TEMPERATURE` (`Double`), `TIMEOUT` (`Duration`),
+`LOG_REQUESTS`, `LOG_RESPONSES`, `STREAMING` and `MODERATION_ENABLED` (`Boolean`), `BASE_URL` and
+`API_KEY` (`String`), and `MEMORY` (`MemoryConfig`). The compiler checks the type of a value:
+`KeyRule.force("0.2")` on `TEMPERATURE` does not compile. `provider`, `model-name`,
+`description` and `custom-properties` have no constant, because a rule cannot touch them.
+
+What is guaranteed:
+
+- **The rules see the file, not the library's defaults.** They run on each block after the
+  layers are merged and before the defaults are added. So `timeout = 60s`, the library's
+  default, does not count as set by the file, and a key cleared with `= null` in a higher layer
+  is not set either.
+- **For each key, the first rule that covers the block decides.** The order is the order of the
+  builder calls. A rule that can never apply, because an earlier rule on the same key covers
+  every block or has the same scope, is refused with an `IllegalArgumentException` when it is
+  added.
+- **A rule changes what the file says, not what the library accepts.** A forced or default value
+  goes through the same validation as a written one: `force(3.0)` on `TEMPERATURE` fails with
+  `temperature must be between 0.0 and 2.0`.
+- **A forced `memory` replaces the whole block.** It does not merge with the file's block.
+- **The rules are fixed at `build()`.** Every reload and every [`store()`](#storing-a-layer-back)
+  is checked against the same policy. A text that a `reject` rule forbids is refused like any
+  invalid text, and the previous configuration stays live.
+- **What a rule changed is on the bundle.** `bundle.policyEffects()` lists a `PolicyEffect` for
+  each key, with the key and `IGNORED`, `FORCED` or `DEFAULTED`. An effect has no value. A
+  reload that changes only an effect rebuilds the bundle and reports its name as updated.
+- **The values of `api-key` and `memory` are never printed** in a log line or in an error the
+  rules write.
+
+The log lines are written when a bundle is built, and only once the whole snapshot is built. A
+bundle carried over unchanged by a reload logs nothing again.
 
 ### Configuration that is not a file
 
@@ -848,7 +918,8 @@ record LlmBundle<T>(LlmConfig config,
                     Optional<StreamingChatModel> streamingChatModel,
                     Optional<ModerationModel> moderationModel,
                     Optional<ChatMemoryProvider> chatMemoryProvider,
-                    T customProperties) {
+                    T customProperties,
+                    List<PolicyEffect> policyEffects) {
     String name();                    // == config().name()
     String customPropertiesText();    // == config().customPropertiesText()
 }
@@ -866,6 +937,10 @@ sealed interface MemoryConfig {
     String typeName();
 }
 
+record PolicyEffect(ConfigKey<?> key, Effect effect) {
+    enum Effect { IGNORED, FORCED, DEFAULTED }
+}
+
 record ReloadChange(Set<String> updated, Set<String> added, Set<String> removed) {
     boolean isEmpty();
 }
@@ -878,6 +953,10 @@ record ReloadFailure(List<ConfigSource> sources, Exception cause) { }
 in which case `customProperties()` can only be `null` and `customPropertiesText()` is what you
 read. It is the one component of `LlmBundle` that may be null, because `null` is the only value
 `Void` has.
+
+`policyEffects` is what the [key rules](#key-rules) changed in this configuration, and is
+empty with no rules. The six-argument constructor of earlier versions is still there, and gives
+an empty list.
 
 `LlmConfig` validates in its compact constructor, so an instance that exists is valid.
 `MemoryConfig` is sealed with a record per variant rather than one record carrying unused
@@ -1097,6 +1176,8 @@ no-provider notice and everything below is discarded.
 | `io.github.maxtrezzi.modelrack4j.LlmRegistry` | `WARN` | A reload was rejected, with the cause. **Logged whether or not you registered `onReloadFailure`.** |
 | `io.github.maxtrezzi.modelrack4j.LlmRegistry` | `ERROR` | An `onReload` or `onReloadFailure` listener threw. The reload itself is unaffected. |
 | `dev.langchain4j.model.chat.ChatModelListenerUtils` | `WARN` | A [model listener](#listeners-on-the-models) threw during a call. This is LangChain4j's own log line, not the library's; the call itself is unaffected. |
+| `io.github.maxtrezzi.modelrack4j.KeyPolicy` | `WARN` | A [key rule](#key-rules) ignored a key the file set, or forced a value different from the file's. Written when the bundle is built. |
+| `io.github.maxtrezzi.modelrack4j.KeyPolicy` | `DEBUG` | A `defaultTo` rule gave a value to a key the file did not set. |
 | `io.github.maxtrezzi.modelrack4j.ConfigWatcher` | `ERROR` | A reload callback threw. Watching continues. |
 | `io.github.maxtrezzi.modelrack4j.ConfigWatcher` | `DEBUG` | A watched directory cannot be re-registered yet; the watch service did not close cleanly. |
 | `io.github.maxtrezzi.modelrack4j.WritableFileConfigSource` | `WARN` | A store ended — applied or rejected — and its temporary file could not be removed. A `.modelrack4j-staged-*.conf` file is left beside the layer, which nothing reads. Whether the layer changed is what the store itself returned or threw, not what this line says. |
@@ -1465,7 +1546,9 @@ Deliberate and permanent:
 | `counts tokens by calling its API` | `token-window` on a remote counter | Add `allow-remote-token-counting = true`, or use `message-window`. |
 | `no token count estimator` | `token-window` on GLM, Ollama or Mistral | Use `message-window`. No flag helps. |
 | `is not shaped like a GLM key` | `api-key` on GLM is not `id.secret`, or its secret half is under 16 bytes | GLM signs a token with the two halves instead of sending the key, so a wrong shape fails before any call. Copy the key again in full. |
-| `` `temperature` is deprecated for this model `` | A non-default `temperature` on a model that rejects one, such as `claude-sonnet-5` | Remove the key. The model then uses its own sampling settings. |
+| `` `temperature` is deprecated for this model `` | A non-default `temperature` on a model that rejects one, such as `claude-sonnet-5` | Remove the key. The model then uses its own sampling settings. To catch it at load time next time, add `forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())`: see *[Key rules](#key-rules)*. |
+| `` llm.SL.temperature is set (…), but key rule #1 … forbids it `` | A `reject` [key rule](#key-rules) of your application covers a key the file sets | Remove the key from the file. The rule is in your code, not in a file, so it cannot be turned off from the configuration. |
+| `` Key rule #2 (…) can never apply `` | An earlier rule on the same key covers every block, or has the same scope | Move the narrower rule before the wider one, or remove it. |
 | `UnknownConfigurationException` at runtime | The name was removed from the configuration while running | Catch it and re-read `names()`, or keep the block. The exception's `configurationName()` gives the name that was asked for. |
 | `watch(true) watches configuration files, and none of these layers is one` | `watch(true)` where no layer is a file — every one is a database row, or your own `ConfigSource` | There is nothing the library can watch. Call `reload()` when the configuration changes, or pass a `ChangeNotifier`. One file layer among the others is enough to watch that file. |
 | `Configuration source … cannot be read` | A layer's file is missing or unreadable, at `build()` or at any reload. Calling `text()` on the source yourself says `Configuration file does not exist or is not readable` instead | Check the path and the permissions. This is a `ConfigAccessException`, not a validation failure: nothing was found wrong with the text, because the text could not be read. |
