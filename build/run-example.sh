@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Shared implementation behind the seven run-*.sh scripts in the repository root. Not meant to
+# Shared implementation behind the eight run-*.sh scripts in the repository root. Not meant to
 # be called directly: run ./run-atomic.sh, ./run-database.sh, ./run-properties.sh,
-# ./run-local.sh, ./run-swap.sh, ./run-chat.sh or ./run-council.sh.
+# ./run-rules.sh, ./run-local.sh, ./run-swap.sh, ./run-chat.sh or ./run-council.sh.
 #
 # The exec:java command these examples need is long, and three parts of it are easy to get
 # wrong: the fully qualified main class, the path to the configuration file, and the fact
@@ -43,6 +43,16 @@ by the application's own rules inside the reload. A good edit is applied; one th
 leaves the whole previous configuration live, and the same change through store() is refused
 before the layer is written at all."
         ;;
+    rules)
+        script="run-rules.sh";   main="KeyRules";          needs_keys=false; takes_config=false
+        layered=false
+        cost="free, and sends no request"
+        shows="Rules the application declares in code about what its configuration may set. A
+rule that can never apply is refused when declared; then one key is refused, one ignored, one
+forced and two given a default, each visible on the bundle. An edit that breaks a rule is
+refused by the reload and the previous configuration stays live. Run the mvn command below
+without -q to also see the WARN lines the rules write to the log."
+        ;;
     local)
         script="run-local.sh";   main="LocalDevelopment";  needs_keys=false; takes_config=false
         layered=false
@@ -75,8 +85,8 @@ It asks you for a question, all three answer it, and it asks again until you typ
         ;;
     *)
         echo "run-example.sh is the shared implementation behind ./run-atomic.sh," >&2
-        echo "./run-database.sh, ./run-properties.sh, ./run-local.sh, ./run-swap.sh," >&2
-        echo "./run-chat.sh and ./run-council.sh. Run one of those." >&2
+        echo "./run-database.sh, ./run-properties.sh, ./run-rules.sh, ./run-local.sh," >&2
+        echo "./run-swap.sh, ./run-chat.sh and ./run-council.sh. Run one of those." >&2
         exit 2
         ;;
 esac
@@ -114,8 +124,8 @@ usage() {
             echo "modelrack4j-examples/src/main/resources/local-models.conf instead."
         fi
         echo
-        echo "./run-atomic.sh, ./run-database.sh, ./run-properties.sh and ./run-local.sh need"
-        echo "no key and cost nothing."
+        echo "./run-atomic.sh, ./run-database.sh, ./run-properties.sh, ./run-rules.sh and"
+        echo "./run-local.sh need no key and cost nothing."
         echo
     fi
     echo "  --build   run \`mvn install\` first even if the project is already installed. Do this"
@@ -212,8 +222,8 @@ if [ "$needs_keys" = true ]; then
     if [ -n "$missing" ]; then
         echo "$main sends real requests and needs:$missing" >&2
         echo "Set them in the environment or in a .env file, or run './run-atomic.sh'," >&2
-        echo "'./run-database.sh', './run-properties.sh' or './run-local.sh', which cost" >&2
-        echo "nothing and need no key." >&2
+        echo "'./run-database.sh', './run-properties.sh', './run-rules.sh' or" >&2
+        echo "'./run-local.sh', which cost nothing and need no key." >&2
         exit 1
     fi
     echo "$main sends real requests to a paid API ($cost)."

@@ -37,6 +37,10 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   in `policyEffects()`, as `IGNORED`, `FORCED` or `DEFAULTED`, without the value. The values of
   `api-key` and `memory` are never printed. Without a policy, nothing changes.
 
+- **An eighth example, `KeyRules`** (`./run-rules.sh`), free: all four actions on two blocks,
+  the effects on each bundle, and an edit that breaks a rule refused by the reload while the
+  previous configuration stays live.
+
 ### Changed
 
 - **`LlmBundle` has a seventh component, `policyEffects`**, a `List<PolicyEffect>`, empty when

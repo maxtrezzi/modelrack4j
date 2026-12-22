@@ -7697,6 +7697,13 @@ ADR-0069 is `Accepted` with these answers, and ADR-0006's status line names the 
 
 - **`KeyPolicy.isEmpty()` was removed before merge.** Nothing used it, and the mutation run
   showed that no test could tell its answer apart.
+- **An eighth example, `KeyRules`** (`./run-rules.sh`), added on 2026-12-22 at the owner's
+  request. It is free and sends no request: an unreachable rule refused, all four actions on two
+  blocks with `policyEffects()` printed, a reload refused by a `reject`, and a reload whose only
+  change is an effect reported as `updated`. Its output was checked by running it. `mvn -q`, which
+  the run scripts use, hides the log of a program run by `exec:java`, so the three `WARN` lines
+  appear only without `-q`; the Javadoc, the `--help` and the manual say so. The README, the
+  manual's *Examples* table, `AGENTS.md` and the other seven scripts now count eight.
 
 #### Mutation tests, 2026-12-21
 
