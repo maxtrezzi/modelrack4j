@@ -47,6 +47,10 @@ public final class OpenAiProviderFactory implements ProviderFactory {
     /** The value that selects this factory in a block's {@code provider} key. */
     public static final String PROVIDER_ID = "openai";
 
+    /** Creates an OpenAI provider factory. Used by {@link java.util.ServiceLoader}. */
+    public OpenAiProviderFactory() {
+    }
+
     @Override
     public String providerId() {
         return PROVIDER_ID;

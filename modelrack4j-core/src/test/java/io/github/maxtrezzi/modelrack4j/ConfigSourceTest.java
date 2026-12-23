@@ -1249,9 +1249,43 @@ class ConfigSourceTest {
                 row.store(block("SL", "final"));
                 registry.reload();
                 assertThat(callsAfterClose).hasValue(0);
+                assertThat(registry.reloadListenerCount()).isZero();
             } finally {
                 pool.shutdownNow();
                 assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+            }
+        }
+
+        @Test
+        @DisplayName("closing a registration removes it from the registry's listener list on the first close")
+        void closeRemovesRegistrationFromInternalLists() {
+            try (LlmRegistry<Void> registry = LlmRegistry.builder()
+                    .sources(ConfigSource.of("row#1", block("SL", "v1")))
+                    .build()) {
+                assertThat(registry.reloadListenerCount()).isZero();
+                assertThat(registry.failureListenerCount()).isZero();
+
+                ListenerRegistration r1 = registry.onReload(c -> { });
+                ListenerRegistration r2 = registry.onReload(c -> { });
+                assertThat(registry.reloadListenerCount()).isEqualTo(2);
+
+                r1.close();
+                assertThat(registry.reloadListenerCount()).isEqualTo(1);
+                r1.close();
+                assertThat(registry.reloadListenerCount()).isEqualTo(1);
+                r2.close();
+                assertThat(registry.reloadListenerCount()).isZero();
+
+                ListenerRegistration f1 = registry.onReloadFailure(f -> { });
+                ListenerRegistration f2 = registry.onReloadFailure(f -> { });
+                assertThat(registry.failureListenerCount()).isEqualTo(2);
+
+                f1.close();
+                assertThat(registry.failureListenerCount()).isEqualTo(1);
+                f1.close();
+                assertThat(registry.failureListenerCount()).isEqualTo(1);
+                f2.close();
+                assertThat(registry.failureListenerCount()).isZero();
             }
         }
     }

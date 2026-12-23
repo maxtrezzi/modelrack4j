@@ -59,6 +59,10 @@ public final class GlmProviderFactory implements ProviderFactory {
      */
     private static final int MIN_SECRET_BYTES = 16;
 
+    /** Creates a GLM provider factory. Used by {@link java.util.ServiceLoader}. */
+    public GlmProviderFactory() {
+    }
+
     @Override
     public String providerId() {
         return PROVIDER_ID;

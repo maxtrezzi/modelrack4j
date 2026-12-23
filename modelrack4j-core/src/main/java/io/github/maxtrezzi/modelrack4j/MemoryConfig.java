@@ -31,7 +31,11 @@ public sealed interface MemoryConfig {
      */
     record MessageWindow(int maxMessages) implements MemoryConfig {
 
-        /** @throws ConfigValidationException if {@code maxMessages} is not positive */
+        /**
+         * Validates that {@code maxMessages} is positive.
+         *
+         * @throws ConfigValidationException if {@code maxMessages} is not positive
+         */
         public MessageWindow {
             if (maxMessages <= 0) {
                 throw new ConfigValidationException(
@@ -50,7 +54,11 @@ public sealed interface MemoryConfig {
      */
     record TokenWindow(int maxTokens, boolean allowRemoteTokenCounting) implements MemoryConfig {
 
-        /** @throws ConfigValidationException if {@code maxTokens} is not positive */
+        /**
+         * Validates that {@code maxTokens} is positive.
+         *
+         * @throws ConfigValidationException if {@code maxTokens} is not positive
+         */
         public TokenWindow {
             if (maxTokens <= 0) {
                 throw new ConfigValidationException(

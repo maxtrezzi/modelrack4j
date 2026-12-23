@@ -41,6 +41,10 @@ public final class GeminiProviderFactory implements ProviderFactory {
     /** The value that selects this factory in a block's {@code provider} key. */
     public static final String PROVIDER_ID = "gemini";
 
+    /** Creates a Gemini provider factory. Used by {@link java.util.ServiceLoader}. */
+    public GeminiProviderFactory() {
+    }
+
     @Override
     public String providerId() {
         return PROVIDER_ID;

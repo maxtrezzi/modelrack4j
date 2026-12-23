@@ -53,7 +53,18 @@ public final class StaleLayerException extends ModelrackException {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * The {@link ConfigSource#id()} of the layer that changed.
+     *
+     * @serial the {@link ConfigSource#id()} of the layer that changed
+     */
     private final String layerId;
+
+    /**
+     * The text the layer held when the store was refused.
+     *
+     * @serial the text the layer held when the store was refused
+     */
     private final String current;
 
     /**
