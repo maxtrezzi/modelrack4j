@@ -74,6 +74,13 @@ will not be held back for a major bump until the API settles at `1.0.0`.
 - **`LlmRegistry.storeIfUnchanged` refuses a `WritableConfigSource` whose `text()` returns
   `null` with `ConfigValidationException`** naming the source, instead of throwing a bare
   `NullPointerException`.
+- **Fixed `ConfigWatcher` wait-time calculation across `System.nanoTime()` wraparound and for
+  very large `debounce` durations.** Comparing raw timestamps directly could pick the wrong
+  wait time when `System.nanoTime()` wrapped from positive to negative, or treat a valid
+  deadline equal to `Long.MAX_VALUE` as having no deadline. Rounding a remaining duration near
+  `Long.MAX_VALUE` nanoseconds up to whole milliseconds also overflowed `long` arithmetic. The
+  watcher now compares signed remaining durations against the current time and rounds up
+  without overflow.
 
 ## [0.5.0] — 2026-12-20
 

@@ -144,10 +144,14 @@ final class ConfigWatcher implements AutoCloseable {
     /**
      * Groups the configured files by the directory that contains them.
      *
-     * @implNote Deduplication is by the directory's <em>real</em> path, so two spellings of
-     *     one directory do not both register: {@code register} would return the same key
-     *     twice and the second registration would displace the first, losing the filenames
-     *     the first one was filtering for.
+     * @implNote Deduplication is by the directory's <em>real</em> path
+     *     ({@code parent.toRealPath()}), so two spellings of one directory do not both register:
+     *     {@code register} would return the same key twice and the second registration would
+     *     displace the first, losing the filenames the first one was filtering for. Because
+     *     {@code parent.toRealPath()} resolves any symbolic link on the parent or an ancestor
+     *     directory, swapping a symlink on a parent or ancestor directory itself is not detected
+     *     — only changes or symlink swaps inside the watched directory (such as a Kubernetes
+     *     ConfigMap's {@code ..data} link) are observed.
      */
     private static List<WatchedDirectory> group(List<Path> configFiles) throws IOException {
         Map<Path, List<Path>> byDirectory = new LinkedHashMap<>();
@@ -212,20 +216,43 @@ final class ConfigWatcher implements AutoCloseable {
 
     /** Millis until the earliest deadline, or -1 when there is nothing to wake up for. */
     private long waitMillis() {
-        long now = System.nanoTime();
-        long deadline = Long.MAX_VALUE;
+        return waitMillis(System.nanoTime(), pending, pendingSince + debounceNanos,
+                !lost.isEmpty(), retryAt);
+    }
+
+    /**
+     * Millis until the earliest active deadline, or {@code -1} when neither a debounce nor a
+     * re-registration retry is scheduled.
+     *
+     * @implNote Deadlines come from {@link System#nanoTime()}, which wraps across
+     *     {@link Long#MAX_VALUE} to {@link Long#MIN_VALUE}, so they must be compared by signed
+     *     difference against {@code now} rather than with {@link Math#min(long, long)} on raw
+     *     timestamps or against a {@link Long#MAX_VALUE} sentinel. Rounding up to milliseconds
+     *     also avoids adding {@code 999_999} to {@code remaining}, which would overflow when a
+     *     caller configures a debounce near {@link Long#MAX_VALUE} nanoseconds.
+     */
+    static long waitMillis(long now, boolean pending, long debounceDeadline, boolean hasLost,
+            long retryAt) {
+        long remaining;
         if (pending) {
-            deadline = pendingSince + debounceNanos;
-        }
-        if (!lost.isEmpty()) {
-            deadline = Math.min(deadline, retryAt);
-        }
-        if (deadline == Long.MAX_VALUE) {
+            remaining = debounceDeadline - now;
+            if (hasLost) {
+                remaining = Math.min(remaining, retryAt - now);
+            }
+        } else if (hasLost) {
+            remaining = retryAt - now;
+        } else {
             return -1;
         }
-        long remaining = deadline - now;
-        // Round up and never return 0: poll(0) would spin.
-        return remaining <= 0 ? 1 : Math.max(1, (remaining + 999_999) / 1_000_000);
+        if (remaining <= 0) {
+            // Never return 0: poll(0) would spin.
+            return 1;
+        }
+        long millis = remaining / 1_000_000L;
+        if (remaining % 1_000_000L != 0) {
+            millis++;
+        }
+        return millis;
     }
 
     private void consume(WatchKey key) {
