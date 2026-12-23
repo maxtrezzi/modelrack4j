@@ -32,8 +32,9 @@ through `provider = openai` and a `base-url`, with no key unless the server asks
 [Providers](#providers).
 
 That is the whole idea. A block can also carry [values of your own](#values-of-your-own), and
-**your code can put [rules on what the files may set](#key-rules) so a configuration edit cannot
-break your application**. [Quick start](#quick-start) has the dependencies and the full schema.
+**your code can put [rules on what the files may set](#key-rules) whenever there is a
+configuration value you do not want changed from a file**. [Quick start](#quick-start) has the
+dependencies and the full schema.
 
 > **Unofficial and independent.** modelrack4j is not affiliated with, endorsed by, or part
 > of the LangChain4j project. It depends on LangChain4j; it does not speak for it. That is
