@@ -7601,7 +7601,7 @@ and `git diff origin/dev main` was empty.
 
 ### P63 — Key rules: reject, ignore, force or default a configuration key
 
-**Status:** Done, not yet merged — target 0.6.0 · **Branch:** `task/p63-key-policy` · [ADR-0069](../adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) (Accepted, amends ADR-0006) · [ADR-0070](../adr/0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md) (Accepted, amends ADR-0069)
+**Status:** Done — target 0.6.0 · **Branch:** `task/p63-key-policy` · [ADR-0069](../adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) (Accepted, amends ADR-0006) · [ADR-0070](../adr/0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md) (Accepted, amends ADR-0069)
 **Raised by:** the owner on 2026-12-18
 
 #### Why
