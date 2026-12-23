@@ -8425,3 +8425,50 @@ On 2026-12-23 (Temurin 25.0.3, Maven 3.9.16, AMD Ryzen 7 7840HS, Pop!_OS 24.04):
 - The five free examples exit 0. `python3 build/check-docs.py`: no problems.
 - Not run: `-Pintegration` and the examples that call a paid API. Nothing here changes what is sent
   to a provider. Windows and macOS were not tried either; ADR-0073 says what that leaves open.
+
+---
+
+### P70 — An advisory against `jjwt-impl`, with no fixed version
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p70-jjwt-advisory` · **Raised by:** the
+`known vulnerabilities` check, which failed on `dev` on 2026-12-23, on the push that merged P69
+
+#### What was found
+
+- **GHSA-j78m-9g88-c867 (CVE-2026-142242), High, 8.2**: `DefaultJwtParser` decompresses a token with no
+  limit. GitHub reviewed the advisory at 21:34 UTC. The check on P69's pull request had run a few
+  minutes before; the push to `dev`, at 21:48, met it. Nothing in P69 touches the dependency.
+- **Where it comes from**: `langchain4j-community-zhipu-ai`, so the GLM provider only. The client's POM
+  names `jjwt` `0.13.0` in each version that `0.1.0` to `0.5.0` used.
+- **Not reachable here.** Of the 80 classes in the client's jar, `AuthorizationUtils` alone names
+  JJWT; it calls `Jwts.builder()` to sign a token and names no parser. Nothing under this
+  repository's `src/main` uses the library.
+- **There is nothing to move to.** `0.13.0` is the latest `jjwt-impl` on Central and every earlier
+  version is affected; `1.25.0-beta35` is the latest Zhipu client. The fix is proposed in
+  [jwtk/jjwt#1093](https://github.com/jwtk/jjwt/pull/1093), open since 2026-12-15 and not merged.
+  Excluding the jar is not an option: the client signs with it.
+
+#### What was done
+
+ADR-0064 point 4 and ADR-0068 already decide both halves, so there is no new ADR:
+
+- `osv-scanner.toml`, the first entry this project has needed, with a reason and
+  `ignoreUntil = 2027-01-31`.
+- A notice under *Security* in the CHANGELOG: who is exposed, the releases that bring the library, and
+  a way to be safe without a fixed version. ADR-0068 asks that the GitHub release of `0.6.0` carry it too.
+
+**When a fixed version is published**, manage `jjwt-impl` in the parent POM as ADR-0065 did for
+Jackson, delete the entry, and say so in the CHANGELOG.
+
+**The weekly run on `main` will fail until `0.6.0`**, because `main` has no such file. ADR-0064
+expects that, and `main` is not to be touched for it.
+
+#### Verified
+
+On 2026-12-23:
+
+- `build/osv-scan.sh`, with the versions the workflow pins: exit 0, 36 packages scanned, one finding
+  filtered with its reason. With the same entry dated 2026-12-01 the scanner exits 1, so the expiry
+  works.
+- The parser setting in the CHANGELOG, on `0.13.0`: a token of 6,623 characters holding 5,000,000 is
+  read by a default parser and refused after `zip().clear()`; an uncompressed one is read by both.

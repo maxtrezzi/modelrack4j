@@ -153,6 +153,29 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   `registry.sources()` or a `ReloadFailure` prints the layers. It now prints the id and
   `text=***`. Versions `0.1.0` to `0.5.0` are affected. The library itself never logs this text;
   if your application prints one of these objects, check its logs.
+- **JJWT advisory GHSA-j78m-9g88-c867 (CVE-2026-142242), and what it means for an application that
+  uses the GLM provider.** A small compressed token can expand to hundreds of megabytes when it is
+  read, and exhaust the memory. The advisory is rated High and covers every version of
+  `io.jsonwebtoken:jjwt-impl` up to `0.13.0`, the latest.
+  `modelrack4j-provider-glm` brings `0.13.0`, through LangChain4j's Zhipu client, in every release
+  from `0.1.0` to `0.5.0`. The other providers do not bring it.
+
+  **modelrack4j is not exposed, and using the GLM provider does not expose your application**: the
+  client only signs its own tokens, and never reads one. **You are exposed only if your own code uses
+  JJWT to read encrypted tokens that come from others.**
+
+  There is no fixed version yet. Until there is one, make your parser refuse compressed tokens:
+
+  ```java
+  Jwts.parser()
+          .zip().clear().and()     // no compression algorithm is accepted
+          .decryptWith(key)
+          .build();
+  ```
+
+  Checked with `0.13.0`: with that line a compressed token is refused with an
+  `UnsupportedJwtException`, and a token without compression is still read. When a fixed version is
+  published, set it for `io.jsonwebtoken:jjwt-impl` in your own `dependencyManagement`.
 
 ### Documentation and examples
 
