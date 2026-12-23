@@ -7980,3 +7980,76 @@ On 2026-12-23, on this branch:
   found.
 - No live run. Nothing in this entry calls a model.
 
+### P65 — Watcher deadline arithmetic and coverage
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p65-watcher-timing-and-coverage`
+**Raised by:** audit of `modelrack4j-core` watcher and file-source code on 2026-12-23
+
+#### What was found and fixed
+
+1. **`ConfigWatcher.waitMillis()` wraparound, `Long.MAX_VALUE` sentinel, and rounding overflow.**
+   `waitMillis()` previously initialised `long deadline = Long.MAX_VALUE`, merged the retry
+   deadline with `Math.min(deadline, retryAt)`, and checked `deadline == Long.MAX_VALUE` to
+   detect "no deadline". When both a debounce and a re-registration retry were active across
+   `System.nanoTime()` wraparound (positive to negative), `Math.min` chose the wrapped negative
+   timestamp instead of the earlier positive one; a real deadline equal to `Long.MAX_VALUE` was
+   misclassified as no deadline; and `(remaining + 999_999) / 1_000_000` overflowed to a
+   negative number for `remaining > Long.MAX_VALUE - 999_999` (reachable since P64 permits
+   `Duration.ofNanos(Long.MAX_VALUE)`). Extracted package-private
+   `ConfigWatcher.waitMillis(long now, boolean pending, long debounceDeadline, boolean hasLost, long retryAt)`
+   called by the instance method: it compares signed remaining durations (`debounceDeadline - now`
+   and `retryAt - now`) using the boolean flags rather than a sentinel, preserves the `<= 0 -> 1`
+   anti-spin invariant, and rounds positive remainders up via division and remainder
+   (`remaining / 1_000_000L` plus `1` when `remaining % 1_000_000L != 0`) without overflow.
+   Verified against JDK `AbstractWatchService.poll` / `LinkedBlockingDeque.pollFirst` /
+   `TimeUnit.toNanos` bytecode that `awaitEvent()` handles the maximum returned value
+   (`9_223_372_036_855L` ms) cleanly because `TimeUnit.MILLISECONDS.toNanos` saturates at
+   `Long.MAX_VALUE`.
+2. **Parent-directory symlink caveat (`ConfigWatcher.group`).** Documented in `group`'s
+   `@implNote` that `parent.toRealPath()` resolves symbolic links on the parent or any ancestor
+   directory (needed to deduplicate registrations), so swapping a symlink on a parent or
+   ancestor directory itself is not detected — only changes or symlink swaps inside the watched
+   directory (such as a Kubernetes ConfigMap's `..data` link) are observed.
+3. **Redundant path normalisation (`WritableFileConfigSource`).** Removed the redundant
+   `.toAbsolutePath().normalize()` calls on `file` in `requireIncludeCanBeValidated` and
+   `describeReplacedFile`; the compact constructor already stores `FileBacked.stored(file)`,
+   matching `destination()`.
+
+#### Tests added
+
+- `ConfigWatcherTest` (8 tests): deterministic unit tests for `ConfigWatcher.waitMillis(...)`
+  covering neither deadline active (`-1`), single active deadline (ignoring the inactive one),
+  both active (debounce earlier and retry earlier), expired/due deadlines (`0`, negative,
+  `Long.MIN_VALUE` -> `1`), ceiling millisecond rounding (`1`, `999_999`, `1_000_000`,
+  `1_000_001`, `2_000_000`, `2_000_001` ns), `System.nanoTime()` wraparound across
+  `Long.MAX_VALUE` to `Long.MIN_VALUE` in both directions, valid deadlines equal to
+  `Long.MAX_VALUE`, and huge remaining durations up to `Long.MAX_VALUE`
+  (`9_223_372_036_855L` ms).
+- `ConfigSourceTest` (2 tests): `FileChangeNotifier.start` throwing `UncheckedIOException` when
+  a watched file's parent directory is missing (verifying `state` stays `NEW` on retry,
+  `close()` succeeds safely, and a subsequent `start()` reports `CLOSED`) and when a configured
+  path has no parent directory (filesystem root).
+- `ReloadTest` (1 test): `lostDirectoryRetriesUntilRecreated`, deleting a watched directory,
+  waiting via `RecordingLogs` until `ConfigWatcher.reregisterIfDue` logs a failed retry
+  (`cannot re-register`) while absent, atomically moving a replacement directory into place,
+  and verifying both the recovery reload and a follow-up edit reload.
+
+#### Verified
+
+On 2026-12-23, on this branch:
+
+- `mvn clean install` across all 10 modules: BUILD SUCCESS, 446 tests (355 in core, 89 across
+  the 6 provider modules, 2 in examples), 0 failures, 0 errors, 0 skipped, 0 compiler warnings in
+  core, 0 new Javadoc warnings.
+- `ReloadTest` and `ConfigWatcherTest` run 3 consecutive times: 3/3 BUILD SUCCESS (32 tests per
+  run, 0 failures, 0 flakes).
+- JaCoCo on `modelrack4j-core` (before -> after):
+  - `FileChangeNotifier.java`: line 40/43 (93.0%) -> 43/43 (100.0%), branch 9/10 (90.0%) ->
+    10/10 (100.0%), instruction 154/163 (94.5%) -> 163/163 (100.0%).
+  - `ConfigWatcher.java`: line 125/141 (88.7%) -> 137/146 (93.8%), branch 50/56 (89.3%) ->
+    56/60 (93.3%), instruction 488/535 (91.2%) -> 529/554 (95.5%).
+  - Overall `modelrack4j-core`: line 1316/1358 (96.9%) -> 1331/1363 (97.7%), branch 486/512
+    (94.9%) -> 493/516 (95.5%), instruction 6080/6252 (97.2%) -> 6126/6267 (97.8%).
+- `python3 build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems
+  found.
+- No live run. Nothing in this entry calls a model.

@@ -21,8 +21,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -742,6 +744,47 @@ class ConfigSourceTest {
                     .hasMessageContaining("debounce is out of range")
                     .hasCauseInstanceOf(ArithmeticException.class);
         }
+    }
+
+    @Test
+    @DisplayName("a file notifier fails to start when the parent directory does not exist, stays"
+            + " NEW, and closes safely")
+    void aFileNotifierFailsToStartWhenParentDirectoryIsMissing() {
+        Path missing = dir.resolve("missing-dir").resolve("app.conf");
+        FileChangeNotifier notifier =
+                FileChangeNotifier.of(List.of(missing), Duration.ofMillis(50));
+
+        assertThatThrownBy(() -> notifier.start(() -> { }))
+                .isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("Cannot watch the configuration files")
+                .hasCauseInstanceOf(NoSuchFileException.class);
+
+        // A failed start must leave state NEW rather than STARTED or CLOSED, so a second attempt
+        // still fails on the missing directory instead of reporting IllegalStateException.
+        assertThatThrownBy(() -> notifier.start(() -> { }))
+                .isInstanceOf(UncheckedIOException.class)
+                .hasCauseInstanceOf(NoSuchFileException.class);
+
+        assertThatCode(notifier::close).doesNotThrowAnyException();
+
+        assertThatThrownBy(() -> notifier.start(() -> { }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("CLOSED");
+    }
+
+    @Test
+    @DisplayName("a file notifier fails to start when a configured path has no parent directory")
+    void aFileNotifierFailsToStartWhenPathHasNoParent() {
+        Path root = dir.toAbsolutePath().getRoot();
+        FileChangeNotifier notifier =
+                FileChangeNotifier.of(List.of(root), Duration.ofMillis(50));
+
+        assertThatThrownBy(() -> notifier.start(() -> { }))
+                .isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("no parent directory")
+                .hasCauseInstanceOf(IOException.class);
+
+        assertThatCode(notifier::close).doesNotThrowAnyException();
     }
 
     @Test

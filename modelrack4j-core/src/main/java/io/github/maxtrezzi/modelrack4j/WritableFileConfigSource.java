@@ -186,7 +186,7 @@ record WritableFileConfigSource(Path file) implements WritableConfigSource, File
             return;
         }
         Path staging = destination().getParent();
-        Path readThrough = file.toAbsolutePath().normalize().getParent();
+        Path readThrough = file.getParent();
         if (staging == null || staging.equals(readThrough)) {
             return;
         }
@@ -271,7 +271,7 @@ record WritableFileConfigSource(Path file) implements WritableConfigSource, File
      *     move never touched.
      */
     private String describeReplacedFile(Path destination) {
-        return destination.equals(file.toAbsolutePath().normalize())
+        return destination.equals(file)
                 ? file.toString()
                 : file + " (resolved to " + destination + ", which is the file a write"
                         + " replaces)";

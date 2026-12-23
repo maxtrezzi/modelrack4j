@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import io.github.maxtrezzi.modelrack4j.testing.RecordingLogs;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -40,6 +41,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.event.Level;
 
 /**
  * Hot reload: what the watcher sees, what the diff publishes, and what a rejected snapshot
@@ -367,6 +369,47 @@ class ReloadTest {
         Files.writeString(file, block("SL", "after"), StandardCharsets.UTF_8);
 
         awaitModel("SL", "after");
+    }
+
+    @Test
+    @DisplayName("a watched directory that stays absent past a retry is still picked up once"
+            + " recreated")
+    void lostDirectoryRetriesUntilRecreated() throws IOException {
+        Path nested = Files.createDirectory(dir.resolve("absent-then-back"));
+        Path realNested = nested.toRealPath();
+        Path file = nested.resolve("app.conf");
+        Files.writeString(file, block("SL", "before"), StandardCharsets.UTF_8);
+        watch(file);
+
+        RecordingLogs.clear();
+        try {
+            Files.delete(file);
+            Files.delete(nested);
+
+            // Wait for at least one failed re-registration attempt while the directory is still
+            // absent, exercising the retry-failure catch path without a fixed sleep.
+            await().atMost(TIMEOUT).until(() -> RecordingLogs.of(ConfigWatcher.class).stream()
+                    .anyMatch(line -> line.level() == Level.DEBUG
+                            && line.text().contains("cannot re-register")
+                            && line.text().contains(realNested.toString())));
+
+            // Stage the replacement directory with the updated file before moving it into place
+            // so re-registration sees the completed file rather than an empty directory.
+            Path staged = Files.createDirectory(dir.resolve("absent-then-back-staged"));
+            Files.writeString(staged.resolve("app.conf"), block("SL", "after"),
+                    StandardCharsets.UTF_8);
+            Files.move(staged, nested, StandardCopyOption.ATOMIC_MOVE);
+
+            awaitModel("SL", "after");
+            awaitReloads(1);
+
+            // A subsequent edit confirms the re-registered WatchKey is actively watching.
+            Files.writeString(file, block("SL", "after-edit"), StandardCharsets.UTF_8);
+            awaitModel("SL", "after-edit");
+            awaitReloads(2);
+        } finally {
+            RecordingLogs.clear();
+        }
     }
 
     @Test
