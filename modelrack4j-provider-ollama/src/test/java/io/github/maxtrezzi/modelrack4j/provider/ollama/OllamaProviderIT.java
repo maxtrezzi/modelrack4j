@@ -131,7 +131,7 @@ class OllamaProviderIT {
      */
     private static void awaitEvents(List<String> events, int count) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (events.size() < count && System.nanoTime() < deadline) {
+        while (events.size() < count && System.nanoTime() - deadline < 0) {
             Thread.sleep(50);
         }
     }

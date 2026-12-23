@@ -162,6 +162,24 @@ class MistralProviderFactoryTest {
     }
 
     @Test
+    @DisplayName("direct calls without an api-key fail with IllegalArgumentException")
+    void directCallWithoutApiKeyThrows() {
+        LlmConfig withoutKey = new LlmConfig("CR", Optional.empty(), "mistral", Optional.empty(),
+                Optional.empty(), "mistral-small-latest", Optional.empty(), Duration.ofSeconds(60),
+                false, false, false, Optional.empty(), true, "{}");
+
+        assertThatThrownBy(() -> factory.createChatModel(withoutKey))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("llm.CR has no api-key, and provider 'mistral' requires one");
+        assertThatThrownBy(() -> factory.createStreamingChatModel(withoutKey))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("llm.CR has no api-key, and provider 'mistral' requires one");
+        assertThatThrownBy(() -> factory.createModerationModel(withoutKey))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("llm.CR has no api-key, and provider 'mistral' requires one");
+    }
+
+    @Test
     @DisplayName("token-window memory is refused, with message-window as the way out")
     void tokenWindowIsRefused() {
         assertThatThrownBy(() -> registryFrom("""

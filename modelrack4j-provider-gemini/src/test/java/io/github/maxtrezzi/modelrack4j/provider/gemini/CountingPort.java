@@ -113,8 +113,13 @@ final class CountingPort implements AutoCloseable {
         while (!socket.isClosed()) {
             // Counted before the close, so a caller that has seen its call fail always sees
             // the count already raised.
-            try (Socket ignored = socket.accept()) {
-                accepted.incrementAndGet();
+            try {
+                Socket client = socket.accept();
+                try {
+                    accepted.incrementAndGet();
+                } finally {
+                    client.close();
+                }
             } catch (IOException closedOrFailed) {
                 return;
             }
