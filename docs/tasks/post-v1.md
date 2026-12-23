@@ -7903,3 +7903,80 @@ Before it, after the first review:
   `StaleLayerException` and `UnknownConfigurationException`).
 - `build/check-docs.py`: checked 69 ADRs and 85 tracked markdown files, no problems found.
 - No live run. Nothing in this entry calls a model.
+
+### P64 — Core validation and edge-case fixes
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p64-core-validation-and-edge-fixes`
+**Raised by:** audit of `modelrack4j-core` on 2026-12-23
+
+#### What was found and fixed
+
+1. **`moderation` set to a non-block value (`LlmConfig.fromBlock`).** Reading
+   `reader.has("moderation.enabled")` alone let Typesafe Config return `false` when a block
+   wrote `moderation = true`, so without a `KeyPolicy` rule on `MODERATION_ENABLED` it fell
+   through to `requireNoUnknownKeys` and reported `moderation` as an unknown key. Added
+   `readModeration(name, reader)`: when `moderation` is present and not a `ConfigObject`, it
+   throws `ConfigValidationException` (`llm.<name>.moderation must be a block, but is of type
+   ... (...)`), matching `KeyPolicy` and `readCustomProperties`. `moderation = {}` and
+   `moderation = null` disable moderation cleanly, and `moderation { typo = true }` is still
+   caught by `requireNoUnknownKeys`.
+2. **`MemoryConfig` range validation context and ordering (`LlmConfig.readMemory`, `fromBlock`,
+   `parseMemory`).** `readMemory` previously built `MessageWindow` / `TokenWindow` before
+   `requireNoUnknownKeys` ran, which dropped `llm.<name>` and the value origin from range
+   errors and let `max-messages = 0` shadow an unknown key in the same block. Construction is
+   now deferred through `Supplier<Optional<MemoryConfig>>` until after `requireNoUnknownKeys`
+   and `rethrowFirstMissing` in both `fromBlock` and `parseMemory`, removing the `anyMissing`
+   / `built` workaround from `BlockReader` and `LlmConfig`. Range errors from parsed blocks
+   now report `llm.<name>.memory.max-messages must be greater than 0, was ... (<origin>)`
+   (and the equivalent for `max-tokens`); direct `MemoryConfig` constructors are unchanged.
+3. **`Duration.toNanos()` overflow on `debounce` (`LlmRegistry.Builder.debounce`,
+   `FileChangeNotifier.of`).** A large positive duration (such as `Duration.ofDays(300_000)`)
+   passed both doors and later failed with an undocumented `ArithmeticException` in
+   `ConfigWatcher.<init>`. Both methods now validate `debounce` through package-private
+   `FileChangeNotifier.validateDebounce`, catching `ArithmeticException` and throwing
+   `IllegalArgumentException("debounce is out of range, was " + debounce, overflow)`. Javadoc
+   on both methods was updated.
+4. **`LlmRegistry.storeIfUnchanged` when `target.text()` returns `null`.** Re-reading the
+   layer previously threw a bare `NullPointerException` on `current.equals(expected)`. It now
+   guards `current == null` and throws `ConfigValidationException("Configuration source '" +
+   target.id() + "' returned no text")`, with Javadoc updated.
+5. **`LlmConfig` compact constructor null-handling documentation.** Inspected `LlmConfig` and
+   `LlmConfigTest`: `LlmConfigTest.nullRequiredValuesAreRejected` explicitly expects
+   `ConfigValidationException` for `null` `modelName` (matching `provider`), while `name`,
+   `timeout`, `customPropertiesText` and the `Optional` wrappers throw `NullPointerException`.
+   Preserved this runtime contract for compatibility and updated the compact constructor
+   Javadoc (and `fromBlock`) to document both `@throws NullPointerException` and
+   `@throws ConfigValidationException` accurately.
+
+#### Tests added
+
+- Regression tests for all five fixes in `LlmConfigTest`, `KeyPolicyTest`, `ConfigSourceTest`,
+  and `ConfigStoreTest` (including `LlmConfig` null-component matrix, `moderation = true` /
+  `{}` / `null` / `{ typo = true }` / unrelated `KeyPolicy` rule, `memory` range errors and
+  unknown-key/missing-key precedence in both `fromBlock` and `parseMemory`, `debounce`
+  overflow and `Long.MAX_VALUE` nanos boundary, and `storeIfUnchanged` with a `null`-returning
+  `WritableConfigSource`).
+- Empty `memory {}` without `memory.type` in `LlmConfigTest`.
+- Strengthened `hashCode()` assertions for `BlockScope`, `KeyRule`, and `KeyPolicy` in
+  `KeyPolicyTest` using deterministically distinct pairs, killing all three
+  `PrimitiveReturnsMutator` survivors noted in P63.
+- `FakeNullTokenEstimationProviderFactory` and tests in `LlmRegistryTest` for
+  `factory.tokenEstimation() == null` under `token-window`, plus package-private
+  `SnapshotLoader.indexFactories(Iterable<ProviderFactory>)` tested directly for `null`/blank
+  and duplicate `providerId`.
+
+#### Verified
+
+On 2026-12-23, on this branch:
+
+- `mvn clean install` across all 10 modules: BUILD SUCCESS, 435 tests (344 in core, 89 across
+  the 6 provider modules, 2 in examples), 0 failures, 0 errors, 0 skipped, 0 compiler warnings,
+  0 new Javadoc warnings.
+- Targeted PIT mutation run on the changed classes: all 3 `hashCode()` `PrimitiveReturnsMutator`
+  survivors killed (`PrimitiveReturnsMutator` 5/5), 0 uncovered mutants; a surviving
+  `rethrowFirstMissing` mutant in `LlmConfig.parseMemory` was caught and killed by adding a
+  missing-key assertion on `parseMemory` in `LlmConfigTest`.
+- `python3 build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems
+  found.
+- No live run. Nothing in this entry calls a model.
+
