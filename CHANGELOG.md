@@ -9,7 +9,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 release. Breaking changes will be called out under **Changed** with the migration, but they
 will not be held back for a major bump until the API settles at `1.0.0`.
 
-## [Unreleased]
+## [0.6.0] — 2026-12-23
 
 ### Added
 
@@ -70,9 +70,11 @@ will not be held back for a major bump until the API settles at `1.0.0`.
 
 ### Changed
 
-- **`LlmBundle` has a seventh component, `policyEffects`**, a `List<PolicyEffect>`, empty when
-  no key rule changed anything. The six-argument constructor is kept, so code that builds a
-  bundle by hand still compiles. `LlmBundle.equals` now also compares the effects.
+- **Breaking for record patterns (source): `LlmBundle` has a seventh component,
+  `policyEffects`**, a `List<PolicyEffect>`, empty when no key rule changed anything. The
+  six-argument constructor is kept, so code that builds a bundle by hand still compiles.
+  `LlmBundle.equals` now also compares the effects. **Migration:** on Java 21 or later, a record
+  pattern that takes an `LlmBundle` apart needs a seventh part, for example `var effects`.
 - **A reload reports a name as updated when only the effects of its key rules changed**, for
   example when a file stops setting a key that a rule ignores. The parsed configuration is the
   same, but the bundle's report is not, so the bundle is rebuilt. Without a policy this cannot
@@ -158,7 +160,7 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   read, and exhaust the memory. The advisory is rated High and covers every version of
   `io.jsonwebtoken:jjwt-impl` up to `0.13.0`, the latest.
   `modelrack4j-provider-glm` brings `0.13.0`, through LangChain4j's Zhipu client, in every release
-  from `0.1.0` to `0.5.0`. The other providers do not bring it.
+  from `0.1.0` to `0.6.0`, this one. The other providers do not bring it.
 
   **modelrack4j is not exposed, and using the GLM provider does not expose your application**: the
   client only signs its own tokens, and never reads one. **You are exposed only if your own code uses
@@ -954,6 +956,7 @@ than listed as one long **Added** block.
   version once and forever, so a tag written first would be a promise the publish might not
   keep (ADR-0045).
 -->
+[0.6.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.6.0
 [0.5.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.5.0
 [0.4.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.4.0
 [0.3.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.3.0

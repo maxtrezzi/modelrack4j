@@ -19,7 +19,7 @@ wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come bac
 > - `0.5.0` reports a misspelled key only after some other mistakes in the block are corrected.
 > - `0.5.0` accepts HOCON text for an `app.json` or an `app.properties` in `store()`.
 >
-> The [CHANGELOG](../../CHANGELOG.md) has the full list, under *Unreleased*.
+> The [CHANGELOG](../../CHANGELOG.md) has the full list, under *0.6.0*.
 
 **Contents**
 
