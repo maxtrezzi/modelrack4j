@@ -7808,6 +7808,25 @@ ADR-0069 is `Accepted` with these answers, and ADR-0006's status line names the 
 - **README and tutorial, 2026-12-23:** added a *Key rules* section with a `KeyPolicy` example and
   an opening pointer in `README.md` (plus the logging link), and an offline *Key rules* section in
   `docs/manual/part-1-tutorial.md` with the captured output of `./run-rules.sh`.
+- **A check of those documents, 2026-12-23**, against the code and a run of the example, found seven
+  things. No code changed:
+  - **README and tutorial said that every rule that can never apply is refused.** The builder
+    refuses one only when an earlier rule on the same key covers every block or has the same scope,
+    as ADR-0069 and the reference say. Measured: `ignore()` on `claude-*` and then `reject()` on
+    `claude-sonnet-5*` is accepted, and the `reject` never applies. Both now use the reference's
+    wording, and the reference names the pattern case.
+  - **Nothing said that key rules are not in `0.5.0`**, while the dependency snippets install it.
+    P49 met the same problem and added a note. The README, the reference and the tutorial's section
+    now have one. It does not point at `main`, as P49's did, because `main`'s README still says
+    `0.4.0`. **The `0.6.0` release has to remove these three notes** when it updates the snippets.
+  - **"Without secret values"** suggested that `policyEffects()` lists the other values. A
+    `PolicyEffect` has a key and an effect, and never a value.
+  - **The README did not say that the first rule that covers a block decides.**
+  - **The README's *Why* had no point about key rules**, but called its four points "the whole
+    library" and said that each example demonstrates one of them. Key rules are now the fifth.
+  - **The README's table of `LlmBundle` components left out `policyEffects()`.**
+  - **The tutorial's contents said "three deliberate failures"** for step 6, which has had four
+    since `1460d10` (2026-09-07).
 
 #### Mutation tests, 2026-12-21 and 2026-12-23
 

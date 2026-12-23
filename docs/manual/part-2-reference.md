@@ -3,6 +3,10 @@
 What every key means, what every method promises, and what the library does when things go
 wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come back to.
 
+> **One part of this page is ahead of the release.** [Key rules](#key-rules) — `KeyPolicy`,
+> `policyEffects()` and the `KeyRules` example — arrive in `0.6.0`, which is not published yet.
+> They are not in `0.5.0`. Everything else here is.
+
 **Contents**
 
 | | |
@@ -593,7 +597,8 @@ What is guaranteed:
 - **For each key, the first rule that covers the block decides.** The order is the order of the
   builder calls. A rule that can never apply, because an earlier rule on the same key covers
   every block or has the same scope, is refused with an `IllegalArgumentException` when it is
-  added.
+  added. The builder does not compare patterns: after a rule on `claude-*`, a rule on
+  `claude-sonnet-5*` for the same key is accepted, and never applies.
 - **A rule changes what the file says, not what the library accepts.** A forced or default value
   goes through the same validation as a written one, and the error names the rule: `force(3.0)`
   on `TEMPERATURE` fails with `temperature must be between 0.0 and 2.0`, naming the rule. This

@@ -40,7 +40,7 @@ the output depends on a model's answer, it says so instead of inventing one.
 | [3. Talk to it](#3-talk-to-it) | the menu, `/menu`, `/exit` | **sends requests** |
 | [4. Add a model while it is running](#4-add-a-model-while-it-is-running) | the point of the library | **sends requests** |
 | [5. Memory and streaming](#5-memory-and-streaming) | two optional parts of a bundle | **sends requests** |
-| [6. What it refuses to build](#6-what-it-refuses-to-build) | three deliberate failures | offline |
+| [6. What it refuses to build](#6-what-it-refuses-to-build) | four deliberate failures | offline |
 | [7. Break the file on purpose](#7-break-the-file-on-purpose) | what a rejected reload does | offline |
 | [8. Layering](#8-layering) | defaults, environment, local override | offline |
 | [9. Three models at once](#9-three-models-at-once) | the council | **sends requests** |
@@ -697,6 +697,10 @@ Everything so far moves choices from Java into a configuration file. Sometimes y
 a line the other way: keep the rest configurable, while stopping a file edit from setting a
 value that breaks your application or violates a rule it cannot relax.
 
+> **Key rules are not in `0.5.0`**, the version step 10 puts in your POM. They arrive in
+> `0.6.0`, which is not published yet. The checkout you built in step 1 already has them, so
+> the example below runs.
+
 Three common cases:
 
 - `claude-sonnet-5` rejects a non-default `temperature` with HTTP 400 on the first request — you
@@ -730,14 +734,15 @@ what protects your application from its file. Four things decide how they run:
 - **They see what the file wrote, before the library's defaults.** That is why `defaultTo` on
   `TIMEOUT` replaces the library's 60-second default when the file is silent, and why `reject()`
   on `STREAMING` or `LOG_REQUESTS` does not fail on a block that never wrote those keys.
-- **First matching rule wins, per key.** Rules are checked in declaration order. If you add a
-  rule that can never apply — for example, a `forBlock` rule after a `forAll` rule on the same
-  key — the builder refuses it at once with an `IllegalArgumentException`.
+- **First matching rule wins, per key.** Rules are checked in declaration order, so put the
+  narrower rule first. If an earlier rule on the same key covers every block or has the same
+  scope — for example, a `forBlock` rule after a `forAll` rule — the new rule can never apply,
+  and the builder refuses it at once with an `IllegalArgumentException`.
 - **Rule values are validated like file values.** A `force` or `defaultTo` cannot make an
   invalid value valid: forcing `temperature` to `3.0` fails to load and names the rule that set
   it.
 - **What changed is on the bundle.** `bundle.policyEffects()` lists each `IGNORED`, `FORCED` and
-  `DEFAULTED` key (without secret values). An `ignore` that removes a value and a `force` that
+  `DEFAULTED` key, without its value. An `ignore` that removes a value and a `force` that
   replaces a different one also write a `WARN` to the log — including when an edit at run time
   adds an overridden value and `reload()` returns empty because nothing live changed.
 

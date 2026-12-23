@@ -46,6 +46,10 @@ starts from nothing, and a [reference](docs/manual/part-2-reference.md) for ever
 **Status: `0.5.0`, on Maven Central.** The API is 0.x and may still
 change in a minor release; see [CHANGELOG.md](CHANGELOG.md).
 
+> **One part of this page is ahead of the release.** [Key rules](#key-rules) — `KeyPolicy`,
+> `policyEffects()` and the `KeyRules` example — arrive in `0.6.0`, which is not published yet.
+> They are not in `0.5.0`. Everything else here is.
+
 ---
 
 ## Why
@@ -96,7 +100,7 @@ Both Java blocks end on the same `ChatModel`, and whatever your application does
 afterwards is unchanged. What moved is the choosing: those five values now live in the file,
 and the code names only `SL`.
 
-Four things follow, and they are the whole library:
+Five things follow, and they are the whole library:
 
 1. **The provider becomes configuration.** `provider = anthropic` → `provider = openai` is an
    edit, not a release. Nothing in your code selects a provider, and nothing needs to know
@@ -120,7 +124,12 @@ Four things follow, and they are the whole library:
    is why the examples above, registering none, are plain `var`. See
    [Values of your own](#values-of-your-own).
 
-One more thing makes all four safe to rely on: **mistakes fail when the file loads, not at
+5. **Your code can limit what a file may set.** Some values belong to the application: a
+   `temperature` that the model refuses, or request logging that must stay off in production. A
+   rule in Java refuses such a key, ignores it, forces its value or gives it a default, and no
+   file can change the rule. See [Key rules](#key-rules).
+
+One more thing makes all five safe to rely on: **mistakes fail when the file loads, not at
 the first request.** Providers differ in what they can actually do — of the six here, only
 OpenAI and Mistral moderate, and token counting is local, remote or absent depending
 on the provider — so the configuration is validated against the provider's real capabilities.
@@ -306,6 +315,7 @@ try (var registry = LlmRegistry.builder()
 | `moderationModel()` | `Optional<ModerationModel>` | `moderation.enabled = true` |
 | `chatMemoryProvider()` | `Optional<ChatMemoryProvider>` | a `memory` block is configured |
 | `customProperties()` | `T` | a handler is registered; `null` otherwise |
+| `policyEffects()` | `List<PolicyEffect>` | always; empty when no [key rule](#key-rules) changed the block |
 
 **The type parameter.** `LlmRegistry`, `LlmBundle` and `LlmSnapshot` all carry one, and it
 holds whatever your handler makes of a block's [`custom-properties`](#values-of-your-own).
@@ -569,12 +579,16 @@ Each rule picks a scope (`forAll`, `forProvider`, `forBlock` or `forModel` with 
 
 Rules live only in code — a configuration file cannot declare, change or remove them, which is
 what protects the application from its file. They run on each block as the layers wrote it,
-before the library's defaults are added; forced and default values go through the same
-validation as written ones; and a rule that can never apply because an earlier rule already
-covers the same blocks is refused with an `IllegalArgumentException` when you declare it.
+before the library's defaults are added, and forced and default values go through the same
+validation as written ones.
+
+**The order matters: for each key, the first rule that covers the block decides.** Put the
+narrower rule before the wider one. A rule that can never apply, because an earlier rule on the
+same key covers every block or has the same scope, is refused with an
+`IllegalArgumentException` when you add it.
 
 What the rules changed on each block is visible on the bundle through `bundle.policyEffects()`
-(`IGNORED`, `FORCED` or `DEFAULTED`, without secret values). Run `./run-rules.sh` to see all
+(`IGNORED`, `FORCED` or `DEFAULTED`, without the value). Run `./run-rules.sh` to see all
 four actions offline with no API key, and see
 [Key rules](docs/manual/part-2-reference.md#key-rules) in the reference for every key, scope and
 redaction rule.
