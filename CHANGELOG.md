@@ -45,6 +45,29 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   the effects on each bundle, and an edit that breaks a rule refused by the reload while the
   previous configuration stays live.
 
+- **Non-throwing lookup and registry/snapshot symmetry.** `LlmRegistry` and `LlmSnapshot` now
+  both provide `find(String)` returning `Optional<LlmBundle<T>>` (empty when absent instead of
+  throwing `UnknownConfigurationException`), and `LlmRegistry` adds `contains(String)` to match
+  `LlmSnapshot.contains(String)`. On `LlmRegistry`, `find(String)` reads the live snapshot once,
+  avoiding the race between `contains(name)` and `get(name)`.
+- **Varargs overloads on `LlmRegistry.Builder`.** Added `configFiles(Path...)` and
+  `sources(ConfigSource...)` alongside the existing `List` overloads. Both reject a `null` array
+  or any `null` element with `NullPointerException`.
+- **`LlmRegistry.Builder.withoutCustomPropertiesHandler()`.** Clears any registered
+  `CustomPropertiesHandler` and returns a new `Builder<Void>` copying all other builder settings,
+  leaving the previous builder unchanged.
+- **`LlmConfig.builder()` and `LlmConfig.toBuilder()`.** Ergonomic builder for `LlmConfig` whose
+  defaults match `modelrack4j-reference.conf` (`timeout = 60s`, boolean flags `false`, optional
+  fields empty, `customPropertiesText = "{}"`), delegating to the record constructor for
+  validation. Optional setters accept `null` to clear a field back to empty.
+- **Sealed common base exception `ModelrackException`**
+  ([ADR-0071](docs/adr/0071-a-sealed-common-base-for-library-exceptions.md), amending
+  [ADR-0053](docs/adr/0053-a-separate-exception-for-a-layer-that-cannot-be-reached.md)). Permits
+  exactly `ConfigValidationException`, `ConfigAccessException`, `StaleLayerException` and
+  `UnknownConfigurationException`, letting callers catch every library-defined exception together
+  or pattern-match exhaustively. `ConfigAccessException` and `ConfigValidationException` remain
+  unrelated siblings beneath it: catching one still never catches the other.
+
 ### Changed
 
 - **`LlmBundle` has a seventh component, `policyEffects`**, a `List<PolicyEffect>`, empty when
@@ -54,6 +77,20 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   example when a file stops setting a key that a rule ignores. The parsed configuration is the
   same, but the bundle's report is not, so the bundle is rebuilt. Without a policy this cannot
   happen.
+- **Breaking (source and binary): `LlmRegistry.Builder.customPropertiesHandler(...)` now rejects
+  `null` and returns a new `Builder<U>` instead of mutating and casting `this`.** Passing `null`
+  previously compiled with an unchecked cast and opened a type hole; it now throws
+  `NullPointerException`. The original `Builder<T>` is left unchanged and all other settings are
+  copied to the returned `Builder<U>`. **Migration:** replace `.customPropertiesHandler(null)`
+  with `.withoutCustomPropertiesHandler()`, and chain further builder calls on the returned
+  `Builder<U>` rather than on the previous builder variable.
+- **Breaking (binary only): `LlmRegistry.onReload(...)` and `LlmRegistry.onReloadFailure(...)`
+  now return `ListenerRegistration` instead of `void`**
+  ([ADR-0072](docs/adr/0072-reload-listeners-unsubscribe-through-a-registration-handle.md)).
+  `ListenerRegistration` extends `AutoCloseable` with a non-throwing `close()` that unregisters
+  only that specific registration (idempotent, thread-safe, and safe to call from inside a
+  listener). **Migration:** source code that ignores the return value compiles without changes;
+  bytecode compiled against `0.5.0` or earlier must be recompiled against `0.6.0`.
 
 ### Fixed
 

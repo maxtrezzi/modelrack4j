@@ -452,4 +452,256 @@ public record LlmConfig(
             }
         }
     }
+
+    /**
+     * Returns a builder initialised with the defaults from {@code modelrack4j-reference.conf}.
+     *
+     * <p>Handy for {@link io.github.maxtrezzi.modelrack4j.spi.ProviderFactory} tests and
+     * programmatic construction without calling the 14-argument record constructor directly.
+     * {@link Builder#name(String)}, {@link Builder#provider(String)} and
+     * {@link Builder#modelName(String)} are required; every other field defaults to the same
+     * value an omitted key gets in configuration.
+     *
+     * @return a new builder
+     */
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /**
+     * Returns a builder initialised with this configuration's values.
+     *
+     * <p>Use this to derive a modified copy without repeating every component of the record.
+     * Passing {@code null} to any optional setter ({@link Builder#description(String)},
+     * {@link Builder#apiKey(String)}, {@link Builder#baseUrl(String)},
+     * {@link Builder#temperature(Double)}, {@link Builder#memory(MemoryConfig)}) clears that
+     * value back to empty.
+     *
+     * @return a new builder populated from this configuration
+     */
+    public Builder toBuilder() {
+        return new Builder(this);
+    }
+
+    /**
+     * Builds an {@link LlmConfig} with the library's documented defaults.
+     *
+     * <p>Defaults match {@code modelrack4j-reference.conf}: {@code timeout = 60s},
+     * {@code logRequests = false}, {@code logResponses = false}, {@code streaming = false},
+     * {@code moderationEnabled = false}, {@code customPropertiesText = "{}"}, and every
+     * optional value empty. {@link #build()} delegates directly to the canonical record
+     * constructor, so every validation rule runs identically.
+     */
+    public static final class Builder {
+
+        private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
+
+        private String name;
+        private Optional<String> description = Optional.empty();
+        private String provider;
+        private Optional<String> apiKey = Optional.empty();
+        private Optional<String> baseUrl = Optional.empty();
+        private String modelName;
+        private Optional<Double> temperature = Optional.empty();
+        private Duration timeout = DEFAULT_TIMEOUT;
+        private boolean logRequests;
+        private boolean logResponses;
+        private boolean streaming;
+        private Optional<MemoryConfig> memory = Optional.empty();
+        private boolean moderationEnabled;
+        private String customPropertiesText = EMPTY_CUSTOM_PROPERTIES;
+
+        private Builder() {
+        }
+
+        private Builder(LlmConfig config) {
+            this.name = config.name;
+            this.description = config.description;
+            this.provider = config.provider;
+            this.apiKey = config.apiKey;
+            this.baseUrl = config.baseUrl;
+            this.modelName = config.modelName;
+            this.temperature = config.temperature;
+            this.timeout = config.timeout;
+            this.logRequests = config.logRequests;
+            this.logResponses = config.logResponses;
+            this.streaming = config.streaming;
+            this.memory = config.memory;
+            this.moderationEnabled = config.moderationEnabled;
+            this.customPropertiesText = config.customPropertiesText;
+        }
+
+        /**
+         * Sets the configuration name, e.g. {@code "SL"}. Required.
+         *
+         * @param name the configuration name, must not be null or blank
+         * @return this builder
+         */
+        public Builder name(String name) {
+            this.name = name;
+            return this;
+        }
+
+        /**
+         * Sets the human-readable description, or clears it when {@code null}.
+         *
+         * @param description the description, or {@code null} for empty
+         * @return this builder
+         */
+        public Builder description(String description) {
+            this.description = Optional.ofNullable(description);
+            return this;
+        }
+
+        /**
+         * Sets the provider id, matched against the factories on the classpath. Required.
+         *
+         * @param provider the provider id, must not be null or blank
+         * @return this builder
+         */
+        public Builder provider(String provider) {
+            this.provider = provider;
+            return this;
+        }
+
+        /**
+         * Sets the credential, or clears it when {@code null}.
+         *
+         * @param apiKey the API key, or {@code null} for empty
+         * @return this builder
+         */
+        public Builder apiKey(String apiKey) {
+            this.apiKey = Optional.ofNullable(apiKey);
+            return this;
+        }
+
+        /**
+         * Sets the address of the server to call, or clears it when {@code null}.
+         *
+         * @param baseUrl the server address, or {@code null} for empty
+         * @return this builder
+         */
+        public Builder baseUrl(String baseUrl) {
+            this.baseUrl = Optional.ofNullable(baseUrl);
+            return this;
+        }
+
+        /**
+         * Sets the provider's model identifier. Required.
+         *
+         * @param modelName the model identifier, must not be null or blank
+         * @return this builder
+         */
+        public Builder modelName(String modelName) {
+            this.modelName = modelName;
+            return this;
+        }
+
+        /**
+         * Sets the sampling temperature (0.0 to 2.0 inclusive), or clears it when {@code null}.
+         *
+         * @param temperature the sampling temperature, or {@code null} to accept the provider's
+         *     default
+         * @return this builder
+         */
+        public Builder temperature(Double temperature) {
+            this.temperature = Optional.ofNullable(temperature);
+            return this;
+        }
+
+        /**
+         * Sets the request timeout. Defaults to 60 seconds.
+         *
+         * @param timeout the request timeout, must be positive and non-null
+         * @return this builder
+         */
+        public Builder timeout(Duration timeout) {
+            this.timeout = timeout;
+            return this;
+        }
+
+        /**
+         * Sets whether the provider should log requests. Defaults to {@code false}.
+         *
+         * @param logRequests whether to log requests
+         * @return this builder
+         */
+        public Builder logRequests(boolean logRequests) {
+            this.logRequests = logRequests;
+            return this;
+        }
+
+        /**
+         * Sets whether the provider should log responses. Defaults to {@code false}.
+         *
+         * @param logResponses whether to log responses
+         * @return this builder
+         */
+        public Builder logResponses(boolean logResponses) {
+            this.logResponses = logResponses;
+            return this;
+        }
+
+        /**
+         * Sets whether a {@code StreamingChatModel} should be built alongside the chat model.
+         * Defaults to {@code false}.
+         *
+         * @param streaming whether streaming is enabled
+         * @return this builder
+         */
+        public Builder streaming(boolean streaming) {
+            this.streaming = streaming;
+            return this;
+        }
+
+        /**
+         * Sets how conversation memory is bounded, or clears it when {@code null}.
+         *
+         * @param memory the memory configuration, or {@code null} for no memory provider
+         * @return this builder
+         */
+        public Builder memory(MemoryConfig memory) {
+            this.memory = Optional.ofNullable(memory);
+            return this;
+        }
+
+        /**
+         * Sets whether a {@code ModerationModel} should be built. Defaults to {@code false}.
+         *
+         * @param moderationEnabled whether moderation is enabled
+         * @return this builder
+         */
+        public Builder moderationEnabled(boolean moderationEnabled) {
+            this.moderationEnabled = moderationEnabled;
+            return this;
+        }
+
+        /**
+         * Sets the block's {@code custom-properties} section rendered as JSON. Defaults to
+         * {@code "{}"}.
+         *
+         * @param customPropertiesText the rendered JSON text, must not be null
+         * @return this builder
+         */
+        public Builder customPropertiesText(String customPropertiesText) {
+            this.customPropertiesText = customPropertiesText;
+            return this;
+        }
+
+        /**
+         * Validates every component and builds the configuration.
+         *
+         * @return the validated {@link LlmConfig}
+         * @throws NullPointerException if {@code name}, {@code timeout}, or
+         *     {@code customPropertiesText} is null
+         * @throws ConfigValidationException if any required text is null or blank, if a present
+         *     optional string is blank, or if {@code timeout} or {@code temperature} is out of
+         *     range
+         */
+        public LlmConfig build() {
+            return new LlmConfig(name, description, provider, apiKey, baseUrl, modelName,
+                    temperature, timeout, logRequests, logResponses, streaming, memory,
+                    moderationEnabled, customPropertiesText);
+        }
+    }
 }

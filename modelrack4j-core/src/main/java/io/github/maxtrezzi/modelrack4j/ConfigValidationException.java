@@ -34,7 +34,7 @@ package io.github.maxtrezzi.modelrack4j;
  * says {@code set by key rule} or {@code removed by key rule}, and the rule in the
  * application's code is what has to change.
  */
-public final class ConfigValidationException extends RuntimeException {
+public final class ConfigValidationException extends ModelrackException {
 
     private static final long serialVersionUID = 1L;
 

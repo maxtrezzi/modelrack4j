@@ -18,6 +18,10 @@ package io.github.maxtrezzi.modelrack4j;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
+import dev.langchain4j.model.moderation.listener.ModerationModelListener;
+import dev.langchain4j.model.moderation.listener.ModerationModelRequestContext;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -510,8 +514,8 @@ class CustomPropertiesTest {
     @Test
     @DisplayName("registering the handler last keeps everything the builder was already given")
     void theTypeChangingMethodKeepsWhatWasSet() throws IOException {
-        // The obvious implementation of a type-changing builder method returns a fresh
-        // Builder<U> and drops the sources, watch, debounce and notifier already set.
+        // customPropertiesHandler returns a new Builder<U> copying all current fields; forgetting
+        // to copy sources, watch, debounce, notifier, listeners or keyPolicy would drop them.
         try (LlmRegistry<SupportProps> registry = LlmRegistry.builder()
                 .configFiles(List.of(file(BLOCK)))
                 .debounce(Duration.ofMillis(50))
@@ -521,6 +525,152 @@ class CustomPropertiesTest {
 
             assertThat(registry.names()).containsExactly("SL");
             assertThat(registry.get("SL").customProperties().promptId()).isEqualTo("support-v3");
+        }
+    }
+
+    @Test
+    @DisplayName("customPropertiesHandler(null) throws NullPointerException instead of opening a type hole")
+    void nullHandlerIsRejected() {
+        assertThatThrownBy(() -> LlmRegistry.builder().customPropertiesHandler(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("handler");
+    }
+
+    @Test
+    @DisplayName("customPropertiesHandler returns a new independent Builder without mutating the original")
+    void customPropertiesHandlerDoesNotAliasOriginalBuilder() throws IOException {
+        Path f = file(BLOCK);
+        AtomicInteger handlerCalls = new AtomicInteger();
+
+        LlmRegistry.Builder<Void> base = LlmRegistry.builder().configFiles(f);
+        LlmRegistry.Builder<SupportProps> typed = base.customPropertiesHandler(config -> {
+            handlerCalls.incrementAndGet();
+            return SupportProps.parse(config.customPropertiesText());
+        });
+        LlmRegistry.Builder<String> retyped = typed.customPropertiesHandler(LlmConfig::name);
+
+        // Mutating the derived builders must not affect the earlier ones.
+        typed.keyPolicy(KeyPolicy.builder()
+                .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(true))
+                .build());
+
+        try (LlmRegistry<Void> voidRegistry = base.build();
+                LlmRegistry<SupportProps> propsRegistry = typed.build();
+                LlmRegistry<String> nameRegistry = retyped.build()) {
+
+            assertThat(voidRegistry.get("SL").customProperties()).isNull();
+            assertThat(voidRegistry.get("SL").config().logRequests()).isFalse();
+
+            assertThat(propsRegistry.get("SL").customProperties())
+                    .isEqualTo(new SupportProps("support-v3", 3));
+            assertThat(propsRegistry.get("SL").config().logRequests()).isTrue();
+            assertThat(handlerCalls).hasValue(1);
+
+            assertThat(nameRegistry.get("SL").customProperties()).isEqualTo("SL");
+            assertThat(nameRegistry.get("SL").config().logRequests()).isFalse();
+        }
+    }
+
+    @Test
+    @DisplayName("withoutCustomPropertiesHandler clears the handler, leaves the original unchanged, and preserves all other settings")
+    void withoutCustomPropertiesHandlerPreservesAllOtherSettings() throws IOException {
+        String moderatedBlock = """
+                llm.SL {
+                  provider = fake-local
+                  api-key = "k"
+                  model-name = "m"
+                  moderation { enabled = true }
+                  custom-properties { prompt-id = "support-v3", max-retries = 3 }
+                }
+                """;
+        AtomicReference<String> rowText = new AtomicReference<>(moderatedBlock);
+        ConfigSource source = new ConfigSource() {
+            @Override
+            public String id() {
+                return "row#1";
+            }
+
+            @Override
+            public String text() {
+                return rowText.get();
+            }
+        };
+        AtomicReference<Runnable> notifierCallback = new AtomicReference<>();
+        ChangeNotifier notifier = new ChangeNotifier() {
+            @Override
+            public void start(Runnable onChange) {
+                notifierCallback.set(onChange);
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        List<String> chatEvents = new ArrayList<>();
+        List<String> modEvents = new ArrayList<>();
+        KeyPolicy policy = KeyPolicy.builder()
+                .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(true))
+                .build();
+
+        LlmRegistry.Builder<SupportProps> typed = LlmRegistry.builder()
+                .sources(source)
+                .notifier(notifier)
+                .chatModelListeners(c -> List.of(new ChatModelListener() {
+                    @Override
+                    public void onRequest(ChatModelRequestContext ctx) {
+                        chatEvents.add(c.name());
+                    }
+                }))
+                .moderationModelListeners(c -> List.of(new ModerationModelListener() {
+                    @Override
+                    public void onRequest(ModerationModelRequestContext ctx) {
+                        modEvents.add(c.name());
+                    }
+                }))
+                .keyPolicy(policy)
+                .customPropertiesHandler(config -> SupportProps.parse(config.customPropertiesText()));
+
+        LlmRegistry.Builder<Void> cleared = typed.withoutCustomPropertiesHandler();
+
+        // Original typed builder is still intact.
+        try (LlmRegistry<SupportProps> original = typed.build()) {
+            assertThat(original.get("SL").customProperties())
+                    .isEqualTo(new SupportProps("support-v3", 3));
+        }
+
+        // Cleared builder has no handler, while keeping sources, notifier, listeners and keyPolicy.
+        try (LlmRegistry<Void> registry = cleared.build()) {
+            LlmBundle<Void> bundle = registry.get("SL");
+            assertThat(bundle.customProperties()).isNull();
+            assertThat(bundle.customPropertiesText()).contains("support-v3");
+            assertThat(bundle.config().logRequests()).isTrue();
+            assertThat(bundle.policyEffects()).hasSize(1);
+
+            bundle.chatModel().chat("hi");
+            bundle.moderationModel().orElseThrow().moderate("hi");
+            assertThat(chatEvents).containsExactly("SL");
+            assertThat(modEvents).containsExactly("SL");
+
+            rowText.set(moderatedBlock.replace("model-name = \"m\"", "model-name = \"m2\""));
+            notifierCallback.get().run();
+            assertThat(registry.get("SL").config().modelName()).isEqualTo("m2");
+        }
+
+        // Also verify watch(true) and debounce(...) survive withoutCustomPropertiesHandler().
+        Path f = file(BLOCK);
+        LlmRegistry.Builder<SupportProps> watchedTyped = LlmRegistry.builder()
+                .configFiles(f)
+                .watch(true)
+                .debounce(Duration.ofMillis(50))
+                .customPropertiesHandler(config -> SupportProps.parse(config.customPropertiesText()));
+        try (LlmRegistry<Void> watchedCleared = watchedTyped.withoutCustomPropertiesHandler().build()) {
+            assertThat(watchedCleared.get("SL").customProperties()).isNull();
+            // Confirm watch(true) was preserved: combining it with a notifier now fails as ambiguous.
+            assertThatThrownBy(() -> watchedTyped.withoutCustomPropertiesHandler()
+                    .notifier(notifier)
+                    .build())
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("not both");
         }
     }
 

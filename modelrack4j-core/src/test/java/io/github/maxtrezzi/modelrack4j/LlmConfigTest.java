@@ -25,6 +25,7 @@ import java.lang.reflect.RecordComponent;
 import java.time.Duration;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -441,6 +442,177 @@ class LlmConfigTest {
     void variantsReportTheirTypeName() {
         assertThat(new MemoryConfig.MessageWindow(1).typeName()).isEqualTo("message-window");
         assertThat(new MemoryConfig.TokenWindow(1, false).typeName()).isEqualTo("token-window");
+    }
+
+    @Nested
+    @DisplayName("LlmConfig.builder() and toBuilder()")
+    class BuilderApi {
+
+        @Test
+        @DisplayName("builder defaults match modelrack4j-reference.conf")
+        void defaultsMatchReferenceConf() {
+            LlmConfig fromBuilder = LlmConfig.builder()
+                    .name("SL")
+                    .provider("fake-local")
+                    .modelName("m")
+                    .build();
+
+            try (LlmRegistry<Void> registry = LlmRegistry.builder()
+                    .sources(ConfigSource.of("ref",
+                            "llm { SL { provider = fake-local, model-name = \"m\" } }"))
+                    .build()) {
+                LlmConfig fromHocon = registry.get("SL").config();
+                assertThat(fromBuilder).isEqualTo(fromHocon);
+            }
+
+            assertThat(fromBuilder.description()).isEmpty();
+            assertThat(fromBuilder.apiKey()).isEmpty();
+            assertThat(fromBuilder.baseUrl()).isEmpty();
+            assertThat(fromBuilder.temperature()).isEmpty();
+            assertThat(fromBuilder.timeout()).isEqualTo(Duration.ofSeconds(60));
+            assertThat(fromBuilder.logRequests()).isFalse();
+            assertThat(fromBuilder.logResponses()).isFalse();
+            assertThat(fromBuilder.streaming()).isFalse();
+            assertThat(fromBuilder.memory()).isEmpty();
+            assertThat(fromBuilder.moderationEnabled()).isFalse();
+            assertThat(fromBuilder.customPropertiesText()).isEqualTo("{}");
+        }
+
+        @Test
+        @DisplayName("setting all 14 fields matches the canonical record constructor")
+        void settingAllFieldsMatchesConstructor() {
+            MemoryConfig memory = new MemoryConfig.TokenWindow(4096, true);
+            LlmConfig built = LlmConfig.builder()
+                    .name("SH")
+                    .description("heavy model")
+                    .provider("fake-local")
+                    .apiKey("sk-secret")
+                    .baseUrl("https://api.example/v1")
+                    .modelName("model-xl")
+                    .temperature(0.7)
+                    .timeout(Duration.ofSeconds(90))
+                    .logRequests(true)
+                    .logResponses(true)
+                    .streaming(true)
+                    .memory(memory)
+                    .moderationEnabled(true)
+                    .customPropertiesText("{\"tier\":\"gold\"}")
+                    .build();
+
+            LlmConfig canonical = new LlmConfig(
+                    "SH",
+                    Optional.of("heavy model"),
+                    "fake-local",
+                    Optional.of("sk-secret"),
+                    Optional.of("https://api.example/v1"),
+                    "model-xl",
+                    Optional.of(0.7),
+                    Duration.ofSeconds(90),
+                    true,
+                    true,
+                    true,
+                    Optional.of(memory),
+                    true,
+                    "{\"tier\":\"gold\"}");
+
+            assertThat(built).isEqualTo(canonical);
+            assertThat(built.toBuilder().build()).isEqualTo(built);
+        }
+
+        @Test
+        @DisplayName("toBuilder() modifies fields and clears optional fields with null without altering the original")
+        void toBuilderModifiesAndClearsOptionals() {
+            LlmConfig full = LlmConfig.builder()
+                    .name("SL")
+                    .description("note")
+                    .provider("fake-local")
+                    .apiKey("sk-1")
+                    .baseUrl("http://127.0.0.1:8080")
+                    .modelName("m1")
+                    .temperature(0.4)
+                    .timeout(Duration.ofSeconds(30))
+                    .logRequests(true)
+                    .logResponses(true)
+                    .streaming(true)
+                    .memory(new MemoryConfig.MessageWindow(10))
+                    .moderationEnabled(true)
+                    .customPropertiesText("{\"k\":1}")
+                    .build();
+
+            LlmConfig cleared = full.toBuilder()
+                    .description(null)
+                    .apiKey(null)
+                    .baseUrl(null)
+                    .temperature(null)
+                    .memory(null)
+                    .logRequests(false)
+                    .logResponses(false)
+                    .streaming(false)
+                    .moderationEnabled(false)
+                    .customPropertiesText("{}")
+                    .timeout(Duration.ofSeconds(60))
+                    .build();
+
+            assertThat(cleared).isEqualTo(LlmConfig.builder()
+                    .name("SL")
+                    .provider("fake-local")
+                    .modelName("m1")
+                    .build());
+            // Original is immutable and untouched.
+            assertThat(full.description()).contains("note");
+            assertThat(full.apiKey()).contains("sk-1");
+            assertThat(full.baseUrl()).contains("http://127.0.0.1:8080");
+            assertThat(full.temperature()).contains(0.4);
+            assertThat(full.memory()).isPresent();
+        }
+
+        @Test
+        @DisplayName("build() enforces the exact same validation invariants as the canonical constructor")
+        void buildDelegatesValidationToRecordConstructor() {
+            LlmConfig valid = LlmConfig.builder()
+                    .name("SL")
+                    .provider("fake-local")
+                    .modelName("m")
+                    .build();
+
+            assertAll(
+                    () -> assertThatThrownBy(() -> LlmConfig.builder()
+                            .provider("fake-local").modelName("m").build())
+                            .isInstanceOf(NullPointerException.class),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().name(" ").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining(".name is required"),
+                    () -> assertThatThrownBy(() -> LlmConfig.builder()
+                            .name("SL").modelName("m").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("provider"),
+                    () -> assertThatThrownBy(() -> LlmConfig.builder()
+                            .name("SL").provider("fake-local").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("model-name"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().description(" ").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("description"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().apiKey(" ").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("api-key"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().baseUrl(" ").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("base-url"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().temperature(Double.NaN).build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("temperature"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().temperature(2.5).build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("temperature"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().timeout(Duration.ZERO).build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("timeout"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().timeout(null).build())
+                            .isInstanceOf(NullPointerException.class),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().customPropertiesText(null).build())
+                            .isInstanceOf(NullPointerException.class));
+        }
     }
 
     private static Fixture config() {

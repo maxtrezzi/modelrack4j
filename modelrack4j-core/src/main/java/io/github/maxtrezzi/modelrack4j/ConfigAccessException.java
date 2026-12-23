@@ -35,7 +35,7 @@ package io.github.maxtrezzi.modelrack4j;
  * {@link LlmRegistry#storeIfUnchanged(WritableConfigSource, String, String)}. A failed store
  * still leaves the previous configuration live, exactly as a rejected one does.
  */
-public final class ConfigAccessException extends RuntimeException {
+public final class ConfigAccessException extends ModelrackException {
 
     private static final long serialVersionUID = 1L;
 

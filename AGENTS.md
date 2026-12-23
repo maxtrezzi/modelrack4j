@@ -435,10 +435,12 @@ load-bearing:
   write together; the compare happens inside the lock, against a fresh `text()`, and throws
   `StaleLayerException` carrying the current text. Two concurrent stores are still serialised
   either way — what the CAS adds is that the *caller's* read is part of the deal.
-- **"Cannot store" is not "your configuration is invalid" (ADR-0053).** A layer that cannot be
-  reached throws `ConfigAccessException`, which is **not** a subclass of
+- **"Cannot store" is not "your configuration is invalid" (ADR-0053, amended by ADR-0071).**
+  A layer that cannot be reached throws `ConfigAccessException`, which is **not** a subclass of
   `ConfigValidationException` — an application mapping these onto HTTP has to tell `400` from
-  `500`, and a subclass would let it go on answering `400` for a full disk. The line is the
+  `500`, and a subclass would let it go on answering `400` for a full disk. Both sit as
+  unrelated siblings beneath sealed `ModelrackException`, alongside `StaleLayerException` and
+  `UnknownConfigurationException` (ADR-0071). The line is the
   thing to maintain, not the list of sites: the access type means the library learned nothing
   about the configuration because it could not reach it, the validation type means it read
   something and objected. The symlink-and-`include` refusal involves a file and stays
@@ -594,10 +596,12 @@ here are load-bearing:
   a cleared property reaches the application as an explicit JSON null rather than as absent,
   which is not what clearing means and disagrees with `hasPath`, which already answers false.
   A test clears a key inside a nested object, so the recursion is covered.
-- **`customPropertiesHandler` changes the builder's type parameter by casting `this`, not by
-  building a new `Builder<U>`.** The obvious `return new Builder<>(handler)` compiles and
-  silently drops the sources, `watch`, `debounce` and the notifier, so the order a caller
-  chains the methods in would change the result. A test registers the handler last.
+- **`customPropertiesHandler` returns a new `Builder<U>` copying every field, and rejects
+  `null`; `withoutCustomPropertiesHandler()` returns a new `Builder<Void>` with no handler.**
+  Returning a copy removes the unchecked aliasing cast on `this` and closes the `null`
+  type-hole, while copying every field keeps method chaining order-independent. Whenever a new
+  field is added to `LlmRegistry.Builder`, copy it in the private copy constructor and cover it
+  in `CustomPropertiesTest`.
 - **A handler that returns `null` is refused, like a factory that produces no model.** The
   type parameter says the object is there, so a `null` would surface as a
   `NullPointerException` in the application, far from the handler that produced it. The
@@ -654,10 +658,15 @@ redacted: moving the redaction into `equals` would make a rotated key a configur
 that never reloads, which is why one test asserts both halves at once. The same reasoning
 already guards `ConfigSource.id()`, which the library itself prints.
 
-**Holder API is primary (ADR-0009).** `registry.get(name)` always returns the current bundle;
-listeners are optional and secondary. The classic trap — callers caching a bundle at
-startup and never seeing reloads — is documented prominently in the README and the Javadoc;
-keep it there.
+**Holder API is primary (ADR-0009); reload listeners unsubscribe via `ListenerRegistration`
+(ADR-0072).** `registry.get(name)` always returns the current bundle; listeners are optional
+and secondary. The classic trap — callers caching a bundle at startup and never seeing reloads
+— is documented prominently in the README and the Javadoc; keep it there. `onReload` and
+`onReloadFailure` wrap each listener in a unique internal `Registration` entry (identity
+equality + `AtomicBoolean`) inside the `CopyOnWriteArrayList` and return a
+`ListenerRegistration` (`AutoCloseable`, non-throwing `close()`). Do not simplify the wrapper
+away to `list.remove(listener)`: that breaks isolation and idempotency when the same `Consumer`
+instance is registered twice.
 
 **Watching directories, not files (ADR-0013, symlink strategy reversed by ADR-0024).**
 `WatchService` registers on directories: watch the deduplicated set of parent directories,
