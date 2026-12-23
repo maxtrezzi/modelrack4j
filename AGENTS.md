@@ -502,7 +502,9 @@ advisories, so `0.4.0` managed `jackson-core` and `jackson-databind` in the pare
 `modelrack4j-bom`. `1.25.0` names `2.23.0`, which has none, so P61 removed the entries, as
 ADR-0065 point 5 says — leaving them would have moved Jackson *down*. On every bump, read
 which Jackson `langchain4j-core` names and let the `known vulnerabilities` check (ADR-0064) say
-whether it is clean. **A vulnerability in a dependency gets no advisory of this repository
+whether it is clean. **`osv-scanner.toml` holds the findings that do not apply, each with an expiry
+date**; read it on every bump, because an entry goes away when a fixed version exists. Since P70 it
+holds one, for `jjwt-impl`, until 2027-01-31. **A vulnerability in a dependency gets no advisory of this repository
 (ADR-0068)**: the CHANGELOG names the upstream advisory, the releases that bring it, when an
 application is exposed and how to reach a fixed version. Only shading, this project's own code
 making the flaw reachable, or a fix that needs this project's code changes that. A managed
