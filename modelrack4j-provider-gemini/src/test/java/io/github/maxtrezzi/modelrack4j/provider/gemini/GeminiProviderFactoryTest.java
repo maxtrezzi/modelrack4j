@@ -139,6 +139,24 @@ class GeminiProviderFactoryTest {
     }
 
     @Test
+    @DisplayName("direct calls without an api-key fail with IllegalArgumentException")
+    void directCallWithoutApiKeyThrows() {
+        LlmConfig withoutKey = new LlmConfig("SL", Optional.empty(), "gemini", Optional.empty(),
+                Optional.empty(), MODEL, Optional.empty(), Duration.ofSeconds(60), false, false,
+                false, Optional.empty(), false, "{}");
+
+        assertThatThrownBy(() -> factory.createChatModel(withoutKey))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("llm.SL has no api-key, and provider 'gemini' requires one");
+        assertThatThrownBy(() -> factory.createStreamingChatModel(withoutKey))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("llm.SL has no api-key, and provider 'gemini' requires one");
+        assertThatThrownBy(() -> factory.createTokenCountEstimator(withoutKey))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("llm.SL has no api-key, and provider 'gemini' requires one");
+    }
+
+    @Test
     @DisplayName("the chat model carries the configured model name and temperature")
     void chatModelIsParameterised() {
         var model = factory.createChatModel(config(Optional.of(0.9), false));
@@ -146,6 +164,17 @@ class GeminiProviderFactoryTest {
         assertThat(model.provider()).isEqualTo(ModelProvider.GOOGLE_AI_GEMINI);
         assertThat(model.defaultRequestParameters().modelName()).isEqualTo(MODEL);
         assertThat(model.defaultRequestParameters().temperature()).isEqualTo(0.9);
+    }
+
+    @Test
+    @DisplayName("an omitted temperature is left to the provider rather than defaulted here")
+    void omittedTemperatureIsNotInvented() {
+        LlmConfig config = config(Optional.empty(), false);
+
+        assertThat(factory.createChatModel(config).defaultRequestParameters().temperature())
+                .isNull();
+        assertThat(factory.createStreamingChatModel(config).orElseThrow()
+                .defaultRequestParameters().temperature()).isNull();
     }
 
     @Test

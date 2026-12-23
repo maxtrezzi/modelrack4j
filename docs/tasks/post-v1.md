@@ -8053,3 +8053,80 @@ On 2026-12-23, on this branch:
 - `python3 build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems
   found.
 - No live run. Nothing in this entry calls a model.
+
+### P66 — Provider SPI contract, test coverage and warning cleanup
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p66-providers-contract-and-tests`
+**Raised by:** audit of `ProviderFactory` and the six provider modules on 2026-12-23
+
+#### What was found and fixed
+
+1. **`ProviderFactory.createStreamingChatModel` Javadoc (both overloads).** Both
+   `createStreamingChatModel(LlmConfig)` and `createStreamingChatModel(LlmConfig, ModelContext)`
+   documented `@return the streaming model, or empty when streaming is false`. In fact
+   `SnapshotLoader` invokes `createStreamingChatModel` only when `config.streaming()` is `true`,
+   and all six provider factories unconditionally return `Optional.of(...)` regardless of that
+   flag. Updated both overloads to state the real contract: core calls the method only when
+   `config.streaming()` is `true`, so factories do not need to check the flag and return empty
+   only when the provider does not support streaming. Checked `docs/manual/part-2-reference.md`;
+   it lists only the signatures and contains no contradicting prose.
+2. **Six `javac` warnings in `CountingPort.java:116`.** All six provider test helpers opened
+   `try (Socket ignored = socket.accept())`, triggering `-Xlint:try` (*auto-closeable resource
+   ignored is never referenced in body of corresponding try statement*). Replaced across all six
+   copies with an explicit `try { accepted.incrementAndGet(); } finally { client.close(); }`,
+   preserving the count-before-close ordering and closing the socket without `@SuppressWarnings`.
+3. **Wraparound-unsafe deadline comparison in all six `*ProviderIT.java` files.** Replaced
+   `System.nanoTime() < deadline` with `System.nanoTime() - deadline < 0` in `awaitEvents`
+   across `OpenAiProviderIT`, `AnthropicProviderIT`, `GeminiProviderIT`, `GlmProviderIT`,
+   `OllamaProviderIT` and `MistralProviderIT`.
+
+#### Tests added and LangChain4j 1.25.0 inspectability check
+
+- `OllamaProviderFactoryTest` (3 tests): `directCallWithoutBaseUrlThrows` (covering
+  `baseUrl(config)` `orElseThrow` on `createChatModel` and `createStreamingChatModel`),
+  `ordinaryConfigurationValidates` (`validate(config)`), and `capabilitiesMatchTheMatrix`
+  (`createStreamingChatModel` present, `createModerationModel` and `createTokenCountEstimator`
+  empty).
+- `AnthropicProviderFactoryTest`, `GeminiProviderFactoryTest` and `GlmProviderFactoryTest`
+  (2 tests each): `directCallWithoutApiKeyThrows` (covering `apiKey(config)` `orElseThrow` on
+  all direct entry points) and `omittedTemperatureIsNotInvented` (`Optional.empty()` leaves
+  `defaultRequestParameters().temperature()` `null` on both chat and streaming models, matching
+  OpenAI, Ollama and Mistral).
+- `MistralProviderFactoryTest` (1 test): `directCallWithoutApiKeyThrows` (covering
+  `apiKey(config)` `orElseThrow` on `createChatModel`, `createStreamingChatModel` and
+  `createModerationModel`).
+- `OpenAiProviderFactoryTest`: verified already at 100.0% line, branch and instruction coverage.
+- **Public inspectability of `timeout`, `logRequests` and `logResponses` in LangChain4j
+  `1.25.0`:** checked all 16 model classes (`*ChatModel`, `*StreamingChatModel`,
+  `*ModerationModel`, `*TokenCountEstimator`) and all 6 `*ChatRequestParameters` classes via
+  `javap -public`. Public APIs expose `provider()`, `defaultRequestParameters().modelName()`,
+  `defaultRequestParameters().temperature()`, `listeners()` and moderation `modelName()`, while
+  `baseUrl` and OpenAI's omitted `Authorization` header are verified locally against loopback
+  sockets. None of the 16 model classes exposes public getters for `timeout`, `logRequests` or
+  `logResponses` (they live inside private internal HTTP client wrappers). Provider modules also
+  carry no SLF4J test provider (SLF4J defaults to NOP), and stalling-socket timeout probes would
+  contend with upstream default `maxRetries` backoff across six HTTP stacks. No `setAccessible`
+  reflection hacks were added.
+
+#### Verified
+
+On 2026-12-23, on this branch:
+
+- `mvn clean install` across all 10 modules: BUILD SUCCESS, 456 tests (355 in core, 99 across
+  the 6 provider modules — 13 OpenAI, 15 Anthropic, 15 Gemini, 28 GLM, 15 Ollama, 13 Mistral —
+  and 2 in examples), 0 failures, 0 errors, 0 skipped, **0 `javac` warnings** across all 10
+  modules, 0 new Javadoc warnings.
+- JaCoCo across all 6 provider modules (before -> after):
+
+  | Module | Line | Branch | Instruction |
+  |---|---|---|---|
+  | `modelrack4j-provider-openai` | 44/44 (100.0%) -> 44/44 (100.0%) | 4/4 (100.0%) -> 4/4 (100.0%) | 197/197 (100.0%) -> 197/197 (100.0%) |
+  | `modelrack4j-provider-anthropic` | 39/40 (97.5%) -> 40/40 (100.0%) | 0/0 (n/a) | 151/158 (95.6%) -> 158/158 (100.0%) |
+  | `modelrack4j-provider-gemini` | 39/40 (97.5%) -> 40/40 (100.0%) | 0/0 (n/a) | 161/168 (95.8%) -> 168/168 (100.0%) |
+  | `modelrack4j-provider-glm` | 41/42 (97.6%) -> 42/42 (100.0%) | 4/4 (100.0%) -> 4/4 (100.0%) | 164/171 (95.9%) -> 171/171 (100.0%) |
+  | `modelrack4j-provider-ollama` | 28/31 (90.3%) -> 31/31 (100.0%) | 0/0 (n/a) | 118/135 (87.4%) -> 135/135 (100.0%) |
+  | `modelrack4j-provider-mistral` | 43/44 (97.7%) -> 44/44 (100.0%) | 0/0 (n/a) | 164/171 (95.9%) -> 171/171 (100.0%) |
+
+- `python3 build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems
+  found.
+- No live run. The `*ProviderIT` deadline fix is compiled offline; no model was called.

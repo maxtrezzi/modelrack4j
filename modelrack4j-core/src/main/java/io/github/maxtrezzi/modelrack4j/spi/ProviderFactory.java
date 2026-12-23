@@ -158,20 +158,25 @@ public interface ProviderFactory {
      * Builds the streaming chat model, without listeners.
      *
      * <p>Core does not call this; it calls
-     * {@link #createStreamingChatModel(LlmConfig, ModelContext)}. Implement it as
+     * {@link #createStreamingChatModel(LlmConfig, ModelContext)}, and only when
+     * {@link LlmConfig#streaming()} is {@code true}. Implement it as
      * {@code createStreamingChatModel(config, ModelContext.empty())}.
      *
      * @param config the validated configuration
-     * @return the streaming model, or empty when {@code streaming} is false
+     * @return the streaming model, or empty only when this provider does not support streaming
      */
     Optional<StreamingChatModel> createStreamingChatModel(LlmConfig config);
 
     /**
-     * Builds the streaming chat model, if the configuration asked for one.
+     * Builds the streaming chat model.
+     *
+     * <p>Core calls this only when {@link LlmConfig#streaming()} is {@code true}, so a factory
+     * does not need to check that flag. Return empty only when this provider does not support
+     * streaming, which causes core to reject the configuration.
      *
      * @param config the validated configuration
      * @param context the listeners to pass to the model's builder
-     * @return the streaming model, or empty when {@code streaming} is false
+     * @return the streaming model, or empty only when this provider does not support streaming
      * @implSpec The default calls {@link #createStreamingChatModel(LlmConfig)}, for the
      *     reason given on {@link #createChatModel(LlmConfig, ModelContext)}. The streaming
      *     model takes the same listeners as the chat model.
