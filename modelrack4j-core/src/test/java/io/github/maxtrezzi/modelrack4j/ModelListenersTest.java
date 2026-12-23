@@ -18,14 +18,21 @@ package io.github.maxtrezzi.modelrack4j;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.model.TokenCountEstimator;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
 import dev.langchain4j.model.chat.listener.ChatModelResponseContext;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.moderation.ModerationModel;
 import dev.langchain4j.model.moderation.listener.ModerationModelListener;
 import dev.langchain4j.model.moderation.listener.ModerationModelRequestContext;
+import io.github.maxtrezzi.modelrack4j.spi.KeyRequirement;
 import io.github.maxtrezzi.modelrack4j.spi.ModelContext;
+import io.github.maxtrezzi.modelrack4j.spi.ProviderFactory;
+import io.github.maxtrezzi.modelrack4j.spi.TokenEstimation;
 import io.github.maxtrezzi.modelrack4j.testing.FakeCountingProviderFactory;
 import io.github.maxtrezzi.modelrack4j.testing.FakePreContextProviderFactory;
 import io.github.maxtrezzi.modelrack4j.testing.FakeRecursiveProviderFactory;
@@ -383,6 +390,113 @@ class ModelListenersTest {
                         + " createChatModel(LlmConfig, ModelContext), which it does not"
                         + " override, so each method calls the other. Override the"
                         + " two-argument method.");
+    }
+
+    @Test
+    @DisplayName("a factory may wrap another one when both have only the one-argument methods")
+    void wrappingAnotherFactoryIsNotTheLoop() {
+        LlmConfig config = LlmConfig.builder().name("SL").provider("fake").modelName("m").build();
+        ProviderFactory inner = new FakePreContextProviderFactory();
+        ProviderFactory outer = new WrappingFactory(new WrappingFactory(inner));
+
+        assertThat(outer.createChatModel(config, ModelContext.empty())).isNotNull();
+        assertThat(outer.createStreamingChatModel(config, ModelContext.empty())).isPresent();
+
+        // The guard still holds for the factory inside, and leaves nothing behind afterwards.
+        ProviderFactory loop = new WrappingFactory(new FakeRecursiveProviderFactory());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThatThrownBy(() -> loop.createChatModel(config, ModelContext.empty()))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith("Provider factory "
+                            + FakeRecursiveProviderFactory.class.getName());
+        }
+        assertThat(outer.createChatModel(config, ModelContext.empty())).isNotNull();
+    }
+
+    @Test
+    @DisplayName("a finished call to another factory does not switch the guard off")
+    void theGuardOutlivesANestedCall() {
+        LlmConfig config = LlmConfig.builder().name("SL").provider("fake").modelName("m").build();
+        ProviderFactory wrapsAndThenLoops =
+                new WrappingFactory(new FakePreContextProviderFactory()) {
+                    @Override
+                    public ChatModel createChatModel(LlmConfig config) {
+                        super.createChatModel(config);
+                        return createChatModel(config, ModelContext.empty());
+                    }
+                };
+
+        assertThatThrownBy(() -> wrapsAndThenLoops.createChatModel(config, ModelContext.empty()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("each method calls the other");
+    }
+
+    /**
+     * Wraps a factory with the one-argument methods only, as one written before {@code 0.4.0}
+     * does. Every instance is equal to every other, so that the guard cannot rely on equality.
+     */
+    private static class WrappingFactory implements ProviderFactory {
+
+        private final ProviderFactory wrapped;
+
+        WrappingFactory(ProviderFactory wrapped) {
+            this.wrapped = wrapped;
+        }
+
+        @Override
+        public String providerId() {
+            return wrapped.providerId();
+        }
+
+        @Override
+        public TokenEstimation tokenEstimation() {
+            return wrapped.tokenEstimation();
+        }
+
+        @Override
+        public KeyRequirement apiKeyRequirement() {
+            return wrapped.apiKeyRequirement();
+        }
+
+        @Override
+        public KeyRequirement baseUrlRequirement() {
+            return wrapped.baseUrlRequirement();
+        }
+
+        @Override
+        public void validate(LlmConfig config) {
+            wrapped.validate(config);
+        }
+
+        @Override
+        public ChatModel createChatModel(LlmConfig config) {
+            return wrapped.createChatModel(config, ModelContext.empty());
+        }
+
+        @Override
+        public Optional<StreamingChatModel> createStreamingChatModel(LlmConfig config) {
+            return wrapped.createStreamingChatModel(config, ModelContext.empty());
+        }
+
+        @Override
+        public Optional<ModerationModel> createModerationModel(LlmConfig config) {
+            return wrapped.createModerationModel(config, ModelContext.empty());
+        }
+
+        @Override
+        public Optional<TokenCountEstimator> createTokenCountEstimator(LlmConfig config) {
+            return wrapped.createTokenCountEstimator(config);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof WrappingFactory;
+        }
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
     }
 
     @Test

@@ -27,9 +27,9 @@ import java.util.Objects;
  *
  * <p>It registers on the directories holding the given files rather than on the files
  * themselves, treats creation and modification alike, collapses the burst of events one save
- * produces into a single call, and re-registers a directory that goes away and comes back.
- * The reasoning is in ADR-0013 and ADR-0024, and none of it changed when notification became
- * an interface.
+ * produces into a single call, and once a second checks that each path still leads to the
+ * directory it registered, so that a directory deleted, renamed away or replaced is picked up
+ * again. The reasoning is in ADR-0013, ADR-0024 and ADR-0073.
  *
  * <p>Built for you by {@link LlmRegistry.Builder#watch(boolean)}, which is the usual way to
  * get one, and which covers the file layers of
@@ -39,7 +39,7 @@ import java.util.Objects;
  * file, which cannot say so because {@code FileBacked} is not public.
  *
  * @implNote One instance covers the whole list, sharing a single watch service and a single
- *     daemon thread across the deduplicated set of parent directories. One notifier per file
+ *     daemon thread across the files' parent directories. One notifier per file
  *     would spend a thread apiece on files that usually sit in the same directory.
  */
 public final class FileChangeNotifier implements ChangeNotifier {

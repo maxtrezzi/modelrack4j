@@ -769,6 +769,7 @@ gives you.
 | A burst of events from one save | ✅ collapsed by the debounce |
 | Kubernetes ConfigMap symlink swap | ✅ the symlink's own directory is watched, and no event in that swap is named after your config file |
 | A watched directory deleted and recreated | ✅ re-registered, retried once a second |
+| A watched directory renamed away and replaced, or a symbolic link on the way to it that is switched to another directory | ✅ noticed by a check that runs once a second |
 
 ### Latency
 

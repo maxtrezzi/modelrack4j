@@ -751,7 +751,7 @@ class CustomPropertiesTest {
     @DisplayName("a memory value that is simply absent is still reported as missing")
     void anAbsentMemoryValueIsStillReportedAsMissing() throws IOException {
         // The empty variant the check above yields must never escape: this is the path that
-        // proves rethrowFirstMissing() catches it.
+        // proves rethrowFirstFailure() catches it.
         Path f = file("llm.SL { provider = fake-local, api-key = \"k\", model-name = \"m\",\n"
                 + "  memory { type = token-window } }\n");
 

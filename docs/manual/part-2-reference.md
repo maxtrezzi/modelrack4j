@@ -201,6 +201,8 @@ section, which this library carries without reading.
 ```
 
 It applies at every depth, so a misspelling inside `memory` is named as `memory.max-mesages`.
+When the block has another mistake too, such as a missing `model-name` or `timeout = soon`, the
+unknown keys are reported first, because a misspelling is often the cause of the other error.
 A key a higher layer clears with `= null` is not reported, and neither is anything inside
 `custom-properties`.
 
@@ -470,7 +472,7 @@ var registry = LlmRegistry.builder()
 | `configFiles(List<Path>)` / `configFiles(Path...)` | The layers, as files, lowest precedence first. At least one. Rejects a `null` list/array or any `null` element with `NullPointerException`. |
 | `sources(List<ConfigSource>)` / `sources(ConfigSource...)` | The layers, from anywhere: see *[Configuration that is not a file](#configuration-that-is-not-a-file)*. Replaces `configFiles`; the last of the two calls wins. Rejects a `null` list/array or any `null` element with `NullPointerException`. |
 | `watch(boolean)` | Off by default. On, the registry starts one daemon thread and watches the layers that are files, whichever of the two methods above supplied them. Layers that are not files are ignored; at least one must be a file. |
-| `notifier(ChangeNotifier)` | Something of your own that tells the registry when the configuration changed. Cannot be combined with `watch(true)`. |
+| `notifier(ChangeNotifier)` | Something of your own that tells the registry when the configuration changed. Cannot be combined with `watch(true)`. The registry closes it in `close()`, and a `build()` that fails closes it too. |
 | `debounce(Duration)` | How long the files must be quiet before a reload runs. Must be positive and fit in a nanosecond `long` (`<= Long.MAX_VALUE` ns), or `IllegalArgumentException` is thrown. |
 | `customPropertiesHandler(...)` | Turns each block's `custom-properties` into an object of yours, and fixes the registry's type: see *[Values of your own](#values-of-your-own)*. Rejects `null` with `NullPointerException`, returns a new `Builder<U>` copying all other settings, and leaves the previous builder unchanged. Optional; without it the registry is an `LlmRegistry<Void>`. |
 | `withoutCustomPropertiesHandler()` | Clears any registered `CustomPropertiesHandler` and returns a new `Builder<Void>` copying all other settings, leaving the previous builder unchanged. |
@@ -580,7 +582,8 @@ A rule has a scope, a key and an action.
 | `forBlock("SUPPORT", ...)` | The block with that name. |
 | `forModel("claude-sonnet-5*", ...)` | The blocks whose `model-name` matches the glob. `*` matches any characters, and every other character matches itself. |
 
-`rule(BlockScope, ConfigKey, KeyRule)` takes a scope made with `BlockScope` directly.
+`rule(BlockScope, ConfigKey, KeyRule)` takes a scope made with `BlockScope` directly:
+`allBlocks()`, `provider(id)`, `blockName(name)` or `modelName(glob)`, in the order of the table.
 
 **A scope that covers no block is not an error.** A reload may add the block later, so the
 library cannot tell a rule that waits for one from a misspelled name:
@@ -899,12 +902,16 @@ do. Use the same string for the token and for `expected`: if you strip the trail
 before hashing but pass the original text to `storeIfUnchanged`, the two stop describing the
 same layer.
 
-#### Two limits
+#### Three limits
 
 **`include` in a layer you store.** It keeps working: the include is resolved during
 validation next to the file itself, exactly as it will be resolved afterwards. The one case
 that is refused is a layer reached through a symbolic link into another directory, because
 the include would be checked in one directory and read in another.
+
+**The file's extension decides the syntax.** A layer in an `app.json` is read as JSON and one in
+an `app.properties` as Java properties; any other name is read as HOCON. A text you store is
+checked with the syntax of the file it goes into, so HOCON text for an `app.json` is refused.
 
 **A dropped `include` is not caught.** The library cannot tell a deliberate removal from an
 accidental one. If your new text leaves out an `include` the configuration did not strictly
@@ -998,7 +1005,9 @@ values empty, `customPropertiesText = "{}"`), and `toBuilder()` copies an existi
 so you can change selected fields without repeating all 14 components. Passing `null` to any
 optional setter (`description`, `apiKey`, `baseUrl`, `temperature`, `memory`) clears that value
 back to empty, and `build()` delegates to the record constructor so every validation check runs
-identically.
+identically. `LlmConfig.fromBlock(name, block)` is the parse the registry itself uses: it reads a
+Typesafe `Config` that already holds the defaults and has its substitutions resolved. Your
+application rarely needs it.
 `MemoryConfig` is sealed with a record per variant rather than one record carrying unused
 fields — `max-messages` and `max-tokens` cannot both be set, because no type has both.
 
@@ -1007,7 +1016,9 @@ the real credential, not the `${VAR}` your file was written with — so the gene
 `toString()` of a record would put it in any log line that prints a config or a bundle. Only
 `toString()` is redacted: `equals` and `hashCode` still compare the key, because a rotated
 credential has to count as a changed configuration and trigger a reload. If you log
-configuration yourself, print the fields you want rather than the record.
+configuration yourself, print the fields you want rather than the record. A layer made with
+`ConfigSource.of(id, text)` hides its text in the same way, because `registry.sources()` and a
+`ReloadFailure` print their layers.
 
 When a block has no key, `toString()` prints `apiKey=Optional.empty`, so you can tell the two
 cases apart. `baseUrl` is printed, with one part hidden: in an address such as
@@ -1030,7 +1041,8 @@ is how a reload decides what changed. Every component participates, including `d
 The four library-defined exceptions all extend the sealed unchecked base class
 `ModelrackException` ([ADR-0071](../adr/0071-a-sealed-common-base-for-library-exceptions.md)),
 which permits only those four types. Catch `ModelrackException` when you want one boundary over
-every failure this library defines, or match exhaustively over its four permitted subtypes.
+every failure this library defines. With Java 21 or later you can also write a `switch` over the
+four subtypes that needs no `default` branch.
 `ConfigAccessException` and `ConfigValidationException` remain unrelated siblings beneath it:
 catching one still never catches the other.
 
@@ -1184,15 +1196,19 @@ deduplicated set of parent directories and filters events by filename.
 | Symlinked config path | The **symlink's own directory** is watched, not the resolved target's. |
 | Kubernetes ConfigMap swap | Seen. No event in that swap is named after your config file, so filename filtering is switched off for symlinked paths. |
 | Watched directory deleted | Re-registration is retried once a second until it succeeds. |
+| Watched directory renamed away and replaced | No event announces this. Once a second the watcher checks that each path still leads to the directory it registered, and registers the new one if not. If nothing has taken its place, one reload runs and fails, so you see the missing file reported. |
+| Symbolic link on the way to the directory | The same check notices when it leads elsewhere, for example `/srv/app/current/llm.conf` when `current` moves from `v1` to `v2`. |
 | `OVERFLOW` | Treated as "something changed": a reload is scheduled. |
 
 The symlink handling is deliberately asymmetric, and it must not be refactored away. Resolving a
 symlink to its real path at registration — the obvious implementation — makes a ConfigMap swap
-**completely invisible**: it produces no event at all under that strategy. One boundary remains:
-the *parent* directory is resolved with `toRealPath()` so two spellings of the same directory do
-not register twice, which means swapping a symlink on a parent or ancestor directory itself (such
-as `/current/llm.conf` where `current -> v1`) is not detected — only edits or symlink swaps inside
-the watched directory are.
+**completely invisible**: it produces no event at all under that strategy.
+
+Two limits remain. When your configured file is itself a symbolic link into *another* directory,
+editing the file it points at produces no event in the watched directory, so replace the link, or
+configure the real path. And the check for a replaced directory uses the file system's own
+identifier for a directory. Windows does not offer one to Java, so there a directory renamed away
+and replaced is not noticed, while a link that changes target still is.
 
 ### Latency
 
@@ -1232,8 +1248,9 @@ no-provider notice and everything below is discarded.
 | `io.github.maxtrezzi.modelrack4j.KeyPolicy` | `WARN` | A [key rule](#key-rules) ignored a key the file set, or forced a value different from the file's. Written when the bundle is built, and when a reload finds a new value that a rule overrides. |
 | `io.github.maxtrezzi.modelrack4j.KeyPolicy` | `DEBUG` | A `defaultTo` rule gave a value to a key the file did not set. |
 | `io.github.maxtrezzi.modelrack4j.ConfigWatcher` | `ERROR` | A reload callback threw. Watching continues. |
+| `io.github.maxtrezzi.modelrack4j.ConfigWatcher` | `WARN` | The watcher's thread was interrupted, usually by a listener or a handler of yours that set the thread's interrupt flag. Watching continues; only `close()` stops it. |
 | `io.github.maxtrezzi.modelrack4j.ConfigWatcher` | `DEBUG` | A watched directory cannot be re-registered yet; the watch service did not close cleanly. |
-| `io.github.maxtrezzi.modelrack4j.WritableFileConfigSource` | `WARN` | A store ended — applied or rejected — and its temporary file could not be removed. A `.modelrack4j-staged-*.conf` file is left beside the layer, which nothing reads. Whether the layer changed is what the store itself returned or threw, not what this line says. |
+| `io.github.maxtrezzi.modelrack4j.WritableFileConfigSource` | `WARN` | A store ended — applied or rejected — and its temporary file could not be removed. A `.modelrack4j-staged-*` file is left beside the layer, which nothing reads. Whether the layer changed is what the store itself returned or threw, not what this line says. |
 | `io.github.maxtrezzi.modelrack4j.WritableFileConfigSource` | `DEBUG` | A layer's path could not be resolved to a real file; the permissions of the file being replaced could not be copied. |
 
 Successful reloads are **not** logged. If you want that, register `onReload` and log what it
@@ -1623,7 +1640,7 @@ Deliberate and permanent:
 | `` llm.SL has a key this library does not know `` | A misspelling — `temperatur` for `temperature` — or a value your own application reads, written directly in the block | Fix the spelling, or move the value into that block's `custom-properties`, which is never checked. The message names every offending key with its layer and line. |
 | `` does not apply to memory.type `` | A memory key belonging to the other variant — `allow-remote-token-counting` or `max-tokens` on a `message-window` block, `max-messages` on a `token-window` one | Remove the key, or change `memory.type`. The library knows the key; only this block's type makes it wrong, which is why it is not reported as a key it does not know. |
 | `` llm.SL is set to null `` , `` llm is set to null `` | An attempt to remove a configuration from a higher layer | `= null` clears a *value* inside a block, not the block. Remove the configuration from the layer that defines it. |
-| `` llm.SL.moderation must be a block `` | `moderation` set to a scalar such as `moderation = true` | Write a block instead: `moderation { enabled = true }`. |
+| `` llm.SL.moderation must be a block ``, `` llm.SL.memory must be a block `` | `moderation` or `memory` set to a single value, such as `moderation = true` | Write a block instead: `moderation { enabled = true }`. |
 | `` llm.SL.custom-properties must be a block of values `` | `custom-properties` set to a number, a string or a list | It has to be a block: `custom-properties { … }`. |
 | `` the custom-properties handler rejected this configuration `` | Your own `CustomPropertiesHandler` threw | The message continues with yours, and the cause is the exception you threw. The previous configuration is still live. |
 | `` the custom-properties handler returned null `` | Your own `CustomPropertiesHandler` returned `null` instead of an object | Return a value. `null` is refused because the registry's type parameter says the object is there, so it would reach your code much later. To mean "nothing here", return an empty record of your own, or use `Optional` as your type. |

@@ -37,6 +37,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -376,7 +377,6 @@ class ReloadTest {
             + " recreated")
     void lostDirectoryRetriesUntilRecreated() throws IOException {
         Path nested = Files.createDirectory(dir.resolve("absent-then-back"));
-        Path realNested = nested.toRealPath();
         Path file = nested.resolve("app.conf");
         Files.writeString(file, block("SL", "before"), StandardCharsets.UTF_8);
         watch(file);
@@ -391,7 +391,7 @@ class ReloadTest {
             await().atMost(TIMEOUT).until(() -> RecordingLogs.of(ConfigWatcher.class).stream()
                     .anyMatch(line -> line.level() == Level.DEBUG
                             && line.text().contains("cannot re-register")
-                            && line.text().contains(realNested.toString())));
+                            && line.text().contains(nested.toString())));
 
             // Stage the replacement directory with the updated file before moving it into place
             // so re-registration sees the completed file rather than an empty directory.
@@ -408,6 +408,181 @@ class ReloadTest {
             awaitModel("SL", "after-edit");
             awaitReloads(2);
         } finally {
+            RecordingLogs.clear();
+        }
+    }
+
+    @Test
+    @DisplayName("a watched directory renamed away and replaced is picked up again")
+    void replacedDirectoryIsReregistered() throws IOException {
+        // No event announces this. The registration follows the directory that was renamed, so
+        // without the periodic check nothing under the configured path is ever seen again.
+        Path nested = Files.createDirectory(dir.resolve("conf.d"));
+        Path file = nested.resolve("app.conf");
+        Files.writeString(file, block("SL", "before"), StandardCharsets.UTF_8);
+        watch(file);
+
+        Files.move(nested, dir.resolve("conf.d.old"));
+        Files.createDirectory(nested);
+        Files.writeString(file, block("SL", "replaced"), StandardCharsets.UTF_8);
+        awaitModel("SL", "replaced");
+
+        // The check itself asks for a reload, so only a second edit proves that the new
+        // directory is watched.
+        Files.writeString(file, block("SL", "edited"), StandardCharsets.UTF_8);
+        awaitModel("SL", "edited");
+
+        // The directory that was renamed away is no longer this registry's business.
+        reloads.set(0);
+        Files.writeString(dir.resolve("conf.d.old").resolve("app.conf"),
+                block("SL", "stale"), StandardCharsets.UTF_8);
+        assertNothingHappens();
+    }
+
+    @Test
+    @DisplayName("a watched directory renamed away is reported once, and seen when it returns")
+    void directoryRenamedAwayIsReportedOnce() throws IOException {
+        Path nested = Files.createDirectory(dir.resolve("conf.d"));
+        Path away = dir.resolve("conf.d.away");
+        Path file = nested.resolve("app.conf");
+        Files.writeString(file, block("SL", "before"), StandardCharsets.UTF_8);
+        watch(file);
+
+        Files.move(nested, away);
+        await().atMost(TIMEOUT).until(() -> !failures.isEmpty());
+
+        // Longer than one check, so a failure repeated at every check would show here.
+        await().pollDelay(Duration.ofMillis(1_500)).atMost(TIMEOUT).until(() -> true);
+        assertThat(failures).hasSize(1);
+        assertThat(failures.get(0).cause()).isInstanceOf(ConfigAccessException.class);
+        assertThat(registry.get("SL").config().modelName()).isEqualTo("before");
+
+        Files.writeString(away.resolve("app.conf"), block("SL", "back"), StandardCharsets.UTF_8);
+        Files.move(away, nested);
+        awaitModel("SL", "back");
+    }
+
+    @Test
+    @DisplayName("a symbolic link on the way to the directory is followed when it is swapped")
+    void swappedParentLinkIsSeen() throws IOException {
+        // The /srv/app/current -> releases/v1 layout, with the configuration inside the release.
+        Path v1 = Files.createDirectories(dir.resolve("releases/v1/conf"));
+        Path v2 = Files.createDirectories(dir.resolve("releases/v2/conf"));
+        Files.writeString(v1.resolve("app.conf"), block("SL", "v1"), StandardCharsets.UTF_8);
+        Files.writeString(v2.resolve("app.conf"), block("SL", "v2"), StandardCharsets.UTF_8);
+        Path current = Files.createSymbolicLink(dir.resolve("current"), v1.getParent());
+        watch(current.resolve("conf/app.conf"));
+
+        Path staged = Files.createSymbolicLink(dir.resolve("current.tmp"), v2.getParent());
+        Files.move(staged, current, StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING);
+        awaitModel("SL", "v2");
+
+        Files.writeString(v2.resolve("app.conf"), block("SL", "v2-edited"),
+                StandardCharsets.UTF_8);
+        awaitModel("SL", "v2-edited");
+    }
+
+    @Test
+    @DisplayName("one directory reached by two paths is watched for both, and for one alone")
+    void oneDirectoryReachedByTwoPathsIsWatchedForBoth() throws IOException {
+        Path shared = Files.createDirectory(dir.resolve("shared"));
+        Path other = Files.createDirectory(dir.resolve("other"));
+        Path direct = shared.resolve("base.conf");
+        Files.writeString(direct, block("SL", "sl-1"), StandardCharsets.UTF_8);
+        Files.writeString(shared.resolve("extra.conf"), block("SH", "sh-1"),
+                StandardCharsets.UTF_8);
+        Files.writeString(other.resolve("extra.conf"), block("SH", "sh-other"),
+                StandardCharsets.UTF_8);
+        Path link = Files.createSymbolicLink(dir.resolve("link"), shared);
+        watch(direct, link.resolve("extra.conf"));
+
+        // The watch service hands out one key for the directory, however it was reached.
+        Files.writeString(direct, block("SL", "sl-2"), StandardCharsets.UTF_8);
+        awaitModel("SL", "sl-2");
+        Files.writeString(shared.resolve("extra.conf"), block("SH", "sh-2"),
+                StandardCharsets.UTF_8);
+        awaitModel("SH", "sh-2");
+
+        // When one of the two paths moves elsewhere, the other keeps the registration.
+        Path staged = Files.createSymbolicLink(dir.resolve("link.tmp"), other);
+        Files.move(staged, link, StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING);
+        awaitModel("SH", "sh-other");
+        Files.writeString(direct, block("SL", "sl-3"), StandardCharsets.UTF_8);
+        awaitModel("SL", "sl-3");
+        Files.writeString(other.resolve("extra.conf"), block("SH", "sh-3"),
+                StandardCharsets.UTF_8);
+        awaitModel("SH", "sh-3");
+    }
+
+    @Test
+    @DisplayName("a listener that sets the thread's interrupt flag does not stop the watcher")
+    void aListenerInterruptingTheThreadDoesNotStopTheWatcher() throws IOException {
+        Path file = write("app.conf", block("SL", "one"));
+        watch(file);
+        registry.onReload(change -> Thread.currentThread().interrupt());
+
+        RecordingLogs.clear();
+        try {
+            write("app.conf", block("SL", "two"));
+            awaitModel("SL", "two");
+            await().atMost(TIMEOUT).until(() -> RecordingLogs.of(ConfigWatcher.class).stream()
+                    .anyMatch(line -> line.level() == Level.WARN
+                            && line.text().contains("was interrupted")
+                            && line.text().contains("watching continues")));
+
+            write("app.conf", block("SL", "three"));
+            awaitModel("SL", "three");
+        } finally {
+            RecordingLogs.clear();
+        }
+    }
+
+    @Test
+    @DisplayName("closing while a directory is being registered again is not logged as a failure")
+    void closingDuringARegistrationIsNotAnError() throws Exception {
+        // The registration has to run after the watch service is closed, on the thread that is
+        // still in its loop. Both callbacks run on that thread, so the order is fixed: the first
+        // outlasts the check interval and replaces the directory, the second closes, and the
+        // check that follows it in the same turn finds a directory it has to register.
+        Path nested = Files.createDirectory(dir.resolve("conf.d"));
+        Path file = nested.resolve("app.conf");
+        Files.writeString(file, "a = 1", StandardCharsets.UTF_8);
+        AtomicReference<ConfigWatcher> watcher = new AtomicReference<>();
+        AtomicReference<Thread> thread = new AtomicReference<>();
+        AtomicReference<Exception> broken = new AtomicReference<>();
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch closed = new CountDownLatch(1);
+
+        RecordingLogs.clear();
+        try {
+            watcher.set(ConfigWatcher.start(List.of(file), Duration.ofNanos(1), () -> {
+                try {
+                    if (calls.incrementAndGet() == 1) {
+                        Thread.sleep(1_100);
+                        Files.writeString(file, "a = 3", StandardCharsets.UTF_8);
+                        Files.move(nested, dir.resolve("conf.d.old"));
+                        Files.createDirectory(nested);
+                    } else {
+                        thread.set(Thread.currentThread());
+                        watcher.get().close();
+                        closed.countDown();
+                    }
+                } catch (IOException | InterruptedException e) {
+                    broken.set(e);
+                }
+            }));
+            Files.writeString(file, "a = 2", StandardCharsets.UTF_8);
+
+            assertThat(closed.await(TIMEOUT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+            thread.get().join(TIMEOUT.toMillis());
+            assertThat(thread.get().isAlive()).isFalse();
+            assertThat(broken).hasValue(null);
+            assertThat(RecordingLogs.of(ConfigWatcher.class))
+                    .noneMatch(line -> line.level() == Level.ERROR);
+        } finally {
+            watcher.get().close();
             RecordingLogs.clear();
         }
     }

@@ -83,6 +83,9 @@ public interface ConfigSource {
      * re-read — a file, a database row — needs an implementation whose {@link #text()} goes
      * and looks.
      *
+     * <p>Its {@code toString()} prints the id and hides the text, which may hold a credential.
+     * A source of your own should do the same.
+     *
      * @param id the label, not blank
      * @param text the HOCON text
      * @return a source over that text
@@ -122,6 +125,9 @@ public interface ConfigSource {
      * <p>When the path is a symbolic link, the write follows it: the link stays a link and
      * the file it points at is replaced. A link into a read-only mount therefore fails to
      * store, which is the honest outcome rather than a silent replacement of the link.
+     *
+     * <p>The extension decides the syntax, for reading and for storing: {@code .json} is JSON,
+     * {@code .properties} is Java properties, and any other name is HOCON.
      *
      * @param file the file to read and write, as UTF-8
      * @return a writable source over that file
