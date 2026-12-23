@@ -687,8 +687,12 @@ final class SnapshotLoader<T> {
     }
 
     private static Map<String, ProviderFactory> discoverFactories() {
+        return indexFactories(ServiceLoader.load(ProviderFactory.class));
+    }
+
+    static Map<String, ProviderFactory> indexFactories(Iterable<ProviderFactory> discovered) {
         Map<String, ProviderFactory> byId = new LinkedHashMap<>();
-        for (ProviderFactory factory : ServiceLoader.load(ProviderFactory.class)) {
+        for (ProviderFactory factory : discovered) {
             String id = factory.providerId();
             if (id == null || id.isBlank()) {
                 throw new ConfigValidationException(

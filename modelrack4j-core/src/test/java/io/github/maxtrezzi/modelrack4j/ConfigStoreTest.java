@@ -1195,6 +1195,24 @@ class ConfigStoreTest {
         }
 
         @Test
+        @DisplayName("a layer whose text() returns null is reported as a config error, not NPE")
+        void storeIfUnchanged_whenSourceReturnsNullText_throwsConfigValidationException() {
+            MemoryRow row = new MemoryRow(LAYER);
+
+            try (LlmRegistry<Void> registry = registryOver(row)) {
+                row.stored.set(null);
+
+                assertThatThrownBy(() ->
+                        registry.storeIfUnchanged(row, LAYER, LAYER_WITH_SECOND_MODEL))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessage("Configuration source 'row#1' returned no text");
+
+                assertThat(row.writes).hasValue(0);
+                assertThat(registry.get("SL").config().modelName()).isEqualTo("first");
+            }
+        }
+
+        @Test
         @DisplayName("two writers retrying against each other lose nothing")
         void storeIfUnchanged_underTwoWritersLosesNothing() throws Exception {
             // The counterpart of store_doesNotHoldAReadModifyWriteTogether: the same two

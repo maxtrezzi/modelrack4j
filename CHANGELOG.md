@@ -60,6 +60,20 @@ will not be held back for a major bump until the API settles at `1.0.0`.
 - **`temperature = NaN` is refused**, with the same message as any value outside 0.0–2.0. HOCON
   reads that text as a number, and up to `0.5.0` it passed the check and reached the provider.
   This applies with or without a policy.
+- **`moderation` set to a non-block value (such as `moderation = true`) now fails with
+  `llm.<name>.moderation must be a block`** instead of reporting `moderation` as an unknown key
+  when no `KeyPolicy` rule targets `moderation.enabled`. An empty `moderation = {}` disables
+  moderation without error.
+- **Invalid `memory.max-messages` and `memory.max-tokens` bounds parsed from configuration now
+  name `llm.<name>` and the value's origin**, and run after unknown-key and missing-key checks
+  so a misspelling inside `memory` is reported first rather than masked by a range error.
+- **An overflowing watcher `debounce` duration is rejected eagerly** with
+  `IllegalArgumentException` in both `LlmRegistry.Builder.debounce(Duration)` and
+  `FileChangeNotifier.of(List, Duration)` instead of escaping later as an undocumented
+  `ArithmeticException` when the watcher starts.
+- **`LlmRegistry.storeIfUnchanged` refuses a `WritableConfigSource` whose `text()` returns
+  `null` with `ConfigValidationException`** naming the source, instead of throwing a bare
+  `NullPointerException`.
 
 ## [0.5.0] — 2026-12-20
 

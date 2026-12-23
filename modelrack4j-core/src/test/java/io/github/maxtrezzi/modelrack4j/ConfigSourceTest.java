@@ -722,6 +722,29 @@ class ConfigSourceTest {
     }
 
     @Test
+    @DisplayName("a debounce that overflows nanoseconds is rejected eagerly by both doors")
+    void anOverflowingDebounceIsRejectedEagerly() {
+        List<Path> file = List.of(dir.resolve("app.conf"));
+        Duration maxNanos = Duration.ofNanos(Long.MAX_VALUE);
+        Duration tooLarge = Duration.ofDays(300_000);
+        Duration justOver = maxNanos.plusNanos(1);
+
+        assertThatCode(() -> FileChangeNotifier.of(file, maxNanos)).doesNotThrowAnyException();
+        assertThatCode(() -> LlmRegistry.builder().debounce(maxNanos)).doesNotThrowAnyException();
+
+        for (Duration overflow : List.of(tooLarge, justOver)) {
+            assertThatThrownBy(() -> FileChangeNotifier.of(file, overflow))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("debounce is out of range")
+                    .hasCauseInstanceOf(ArithmeticException.class);
+            assertThatThrownBy(() -> LlmRegistry.builder().debounce(overflow))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("debounce is out of range")
+                    .hasCauseInstanceOf(ArithmeticException.class);
+        }
+    }
+
+    @Test
     @DisplayName("a notifier that fails to start is closed, because nobody else could")
     void aNotifierThatFailsToStartIsClosed() {
         FailingNotifier notifier = new FailingNotifier(null);

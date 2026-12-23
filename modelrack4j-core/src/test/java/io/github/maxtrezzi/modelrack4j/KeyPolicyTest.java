@@ -600,6 +600,12 @@ class KeyPolicyTest {
                     .isInstanceOf(ConfigValidationException.class)
                     .hasMessageContaining("llm.SL.moderation must be a block")
                     .hasMessageContaining("key rule #1");
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore()).build(),
+                    block("SL", "m", "moderation = true")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("llm.SL.moderation must be a block, but is of type BOOLEAN")
+                    .hasMessageNotContaining("does not know");
         }
 
         @Test
@@ -1257,6 +1263,8 @@ class KeyPolicyTest {
                 .hasSameHashCodeAs(BlockScope.provider("a"))
                 .isNotEqualTo(BlockScope.blockName("a"))
                 .isNotEqualTo(BlockScope.provider("b"));
+        assertThat(BlockScope.provider("a").hashCode())
+                .isNotEqualTo(BlockScope.provider("b").hashCode());
         assertThatThrownBy(() -> BlockScope.modelName(" "))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> BlockScope.provider(""))
@@ -1271,16 +1279,18 @@ class KeyPolicyTest {
                 .hasSameHashCodeAs(KeyRule.force(0.5))
                 .isNotEqualTo(KeyRule.force(0.6))
                 .isNotEqualTo(KeyRule.defaultTo(0.5));
+        assertThat(KeyRule.force(0.5).hashCode()).isNotEqualTo(KeyRule.force(0.6).hashCode());
         assertThatThrownBy(() -> KeyRule.force(null)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> KeyRule.defaultTo(null)).isInstanceOf(NullPointerException.class);
 
         KeyPolicy first = KeyPolicy.builder()
-                .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore()).build();
+                .forAll(ConfigKey.TEMPERATURE, KeyRule.force(0.5)).build();
         KeyPolicy same = KeyPolicy.builder()
-                .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore()).build();
+                .forAll(ConfigKey.TEMPERATURE, KeyRule.force(0.5)).build();
         KeyPolicy other = KeyPolicy.builder()
-                .forAll(ConfigKey.TEMPERATURE, KeyRule.reject()).build();
+                .forAll(ConfigKey.TEMPERATURE, KeyRule.force(0.6)).build();
         assertThat(first).isEqualTo(same).hasSameHashCodeAs(same).isNotEqualTo(other);
+        assertThat(first.hashCode()).isNotEqualTo(other.hashCode());
 
         assertThatThrownBy(() -> new PolicyEffect(null, Effect.FORCED))
                 .isInstanceOf(NullPointerException.class);

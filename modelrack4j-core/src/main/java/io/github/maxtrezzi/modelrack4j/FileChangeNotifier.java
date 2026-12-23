@@ -76,8 +76,9 @@ public final class FileChangeNotifier implements ChangeNotifier {
      * @param debounce the quiet period that collapses one save's burst of events
      * @return a notifier, not yet started
      * @throws ConfigValidationException if the list is empty
-     * @throws IllegalArgumentException if the debounce is zero or negative, matching
-     *     {@link LlmRegistry.Builder#debounce(Duration)}, which rejects the same value
+     * @throws IllegalArgumentException if the debounce is zero, negative, or too large to
+     *     represent in nanoseconds, matching {@link LlmRegistry.Builder#debounce(Duration)},
+     *     which rejects the same values
      */
     public static FileChangeNotifier of(List<Path> files, Duration debounce) {
         List<Path> copy = List.copyOf(Objects.requireNonNull(files, "files"));
@@ -85,11 +86,33 @@ public final class FileChangeNotifier implements ChangeNotifier {
         if (copy.isEmpty()) {
             throw new ConfigValidationException("At least one file is required to watch");
         }
+        return new FileChangeNotifier(copy, validateDebounce(debounce));
+    }
+
+    /**
+     * Validates a watcher debounce duration for both {@link #of(List, Duration)} and
+     * {@link LlmRegistry.Builder#debounce(Duration)}.
+     *
+     * @param debounce the quiet period, positive and expressible as a {@code long} count of
+     *     nanoseconds
+     * @return {@code debounce}
+     * @throws NullPointerException if {@code debounce} is null
+     * @throws IllegalArgumentException if {@code debounce} is zero, negative, or overflows
+     *     {@link Duration#toNanos()}
+     */
+    static Duration validateDebounce(Duration debounce) {
+        Objects.requireNonNull(debounce, "debounce");
         if (debounce.isZero() || debounce.isNegative()) {
             throw new IllegalArgumentException(
                     "debounce must be positive, but was " + debounce);
         }
-        return new FileChangeNotifier(copy, debounce);
+        try {
+            debounce.toNanos();
+        } catch (ArithmeticException overflow) {
+            throw new IllegalArgumentException(
+                    "debounce is out of range, was " + debounce, overflow);
+        }
+        return debounce;
     }
 
     /**

@@ -22,6 +22,9 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.memory.ChatMemory;
+import io.github.maxtrezzi.modelrack4j.spi.ProviderFactory;
+import io.github.maxtrezzi.modelrack4j.spi.TokenEstimation;
+import io.github.maxtrezzi.modelrack4j.testing.FakeProviderFactory;
 import io.github.maxtrezzi.modelrack4j.testing.FakeStrictProviderFactory;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -38,6 +41,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Building the registry: defaults, lookup, provider discovery and the capability rules. */
 class LlmRegistryTest {
@@ -287,6 +292,101 @@ class LlmRegistryTest {
                     """);
 
             assertThat(registry.get("SL").chatMemoryProvider()).isPresent();
+        }
+
+        @Test
+        @DisplayName("is rejected when the provider reports no token estimation capability")
+        void nullTokenEstimationIsRefused() throws IOException {
+            assertThatThrownBy(() -> registryOf("""
+                    llm { SL { provider = fake-null-token-estimation, api-key = "k", model-name = "m"
+                               memory { type = token-window, max-tokens = 500 } } }
+                    """))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("llm.SL")
+                    .hasMessageContaining("fake-null-token-estimation")
+                    .hasMessageContaining("reported no token estimation capability");
+
+            // Without token-window memory the capability is not consulted.
+            var withoutTokenWindow = registryOf("""
+                    llm { SL { provider = fake-null-token-estimation, api-key = "k", model-name = "m" } }
+                    """);
+            assertThat(withoutTokenWindow.get("SL").chatModel()).isNotNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("factory discovery")
+    class FactoryDiscovery {
+
+        @ParameterizedTest
+        @NullSource
+        @ValueSource(strings = {"", "   "})
+        @DisplayName("a factory returning a null or blank providerId is rejected")
+        void blankProviderIdIsRefused(String badId) {
+            ProviderFactory bad = factoryWithId(badId);
+
+            assertThatThrownBy(() -> SnapshotLoader.indexFactories(List.of(bad)))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining(bad.getClass().getName())
+                    .hasMessageContaining("blank providerId");
+        }
+
+        @Test
+        @DisplayName("two factories claiming the same providerId are rejected, naming both")
+        void duplicateProviderIdIsRefused() {
+            ProviderFactory first = factoryWithId("dup");
+            ProviderFactory second = new FakeProviderFactory() {
+                @Override
+                public String providerId() {
+                    return "dup";
+                }
+
+                @Override
+                public TokenEstimation tokenEstimation() {
+                    return TokenEstimation.LOCAL;
+                }
+
+                @Override
+                public boolean supportsModeration() {
+                    return false;
+                }
+            };
+
+            assertThatThrownBy(() -> SnapshotLoader.indexFactories(List.of(first, second)))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("providerId 'dup'")
+                    .hasMessageContaining(first.getClass().getName())
+                    .hasMessageContaining(second.getClass().getName());
+        }
+
+        @Test
+        @DisplayName("distinct factories are indexed by their providerId")
+        void distinctFactoriesAreIndexed() {
+            ProviderFactory alpha = factoryWithId("alpha");
+            ProviderFactory beta = factoryWithId("beta");
+
+            assertThat(SnapshotLoader.indexFactories(List.of(alpha, beta)))
+                    .containsEntry("alpha", alpha)
+                    .containsEntry("beta", beta);
+        }
+
+        private ProviderFactory factoryWithId(String id) {
+            return new FakeProviderFactory() {
+                @Override
+                public String providerId() {
+                    return id;
+                }
+
+                @Override
+                public TokenEstimation tokenEstimation() {
+                    return TokenEstimation.LOCAL;
+                }
+
+                @Override
+                public boolean supportsModeration() {
+                    return false;
+                }
+            };
         }
     }
 

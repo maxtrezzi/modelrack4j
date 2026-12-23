@@ -576,7 +576,8 @@ public final class LlmRegistry<T> implements AutoCloseable {
      * @throws StaleLayerException if the layer no longer holds {@code expected}. Nothing was
      *     published and nothing was stored.
      * @throws ConfigValidationException if the layer is not one of this registry's own,
-     *     or if the text does not parse or does not validate
+     *     if the layer returns {@code null} from {@link ConfigSource#text()}, or if the text
+     *     does not parse or does not validate
      * @throws ConfigAccessException if the text validates but cannot be stored, or if
      *     another layer cannot be read while it is validated. The previous configuration is
      *     back in place and no listener ran. For a file layer this means the layer's
@@ -602,6 +603,10 @@ public final class LlmRegistry<T> implements AutoCloseable {
         requireOwnLayer(target);
         synchronized (reloadLock) {
             String current = target.text();
+            if (current == null) {
+                throw new ConfigValidationException(
+                        "Configuration source '" + target.id() + "' returned no text");
+            }
             if (!current.equals(expected)) {
                 throw new StaleLayerException(target.id(), current);
             }
@@ -954,15 +959,11 @@ public final class LlmRegistry<T> implements AutoCloseable {
          *
          * @param debounce the quiet period, positive
          * @return this builder
-         * @throws IllegalArgumentException if the duration is zero or negative
+         * @throws IllegalArgumentException if the duration is zero, negative, or too large to
+         *     represent in nanoseconds
          */
         public Builder<T> debounce(Duration debounce) {
-            Objects.requireNonNull(debounce, "debounce");
-            if (debounce.isZero() || debounce.isNegative()) {
-                throw new IllegalArgumentException(
-                        "debounce must be positive, but was " + debounce);
-            }
-            this.debounce = debounce;
+            this.debounce = FileChangeNotifier.validateDebounce(debounce);
             return this;
         }
 

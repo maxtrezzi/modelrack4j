@@ -86,7 +86,11 @@ public record LlmConfig(
     /**
      * Validates every component.
      *
-     * @throws ConfigValidationException if any value is missing, blank or out of range
+     * @throws NullPointerException if {@code name}, {@code timeout},
+     *     {@code customPropertiesText}, or any {@link Optional} wrapper is null
+     * @throws ConfigValidationException if {@code provider} or {@code modelName} is null or
+     *     blank, if {@code name} or a present optional string is blank, or if {@code timeout}
+     *     or {@code temperature} is out of range
      */
     public LlmConfig {
         Objects.requireNonNull(name, "name");
@@ -223,6 +227,7 @@ public record LlmConfig(
      * @param name the configuration name
      * @param block the merged, resolved config for that name
      * @return the validated configuration
+     * @throws NullPointerException if either argument is null
      * @throws ConfigValidationException if the block is malformed or a value is invalid
      */
     public static LlmConfig fromBlock(String name, Config block) {
@@ -242,20 +247,19 @@ public record LlmConfig(
             boolean logRequests = reader.bool("log-requests");
             boolean logResponses = reader.bool("log-responses");
             boolean streaming = reader.bool("streaming");
-            Optional<MemoryConfig> memory = readMemory(name, reader);
-            boolean moderation =
-                    reader.has("moderation.enabled") && reader.bool("moderation.enabled");
+            Supplier<Optional<MemoryConfig>> memory = readMemory(name, reader);
+            boolean moderation = readModeration(name, reader);
             String customProperties = readCustomProperties(name, reader);
 
-            // Before the record is built, so that a value the schema does not know is named
-            // rather than reported as whatever the missing real key would have been. A block
-            // that is invalid in both ways is told about the unknown key first, because that
-            // is usually what caused the other (ADR-0056).
+            // Before any validating record is built, so that a value the schema does not know
+            // is named rather than reported as whatever the missing real key or range check
+            // would have been. A block that is invalid in both ways is told about the unknown
+            // key first, because that is usually what caused the other (ADR-0056).
             reader.requireNoUnknownKeys(name);
             reader.rethrowFirstMissing();
 
             return new LlmConfig(name, description, provider, apiKey, baseUrl, modelName,
-                    temperature, timeout, logRequests, logResponses, streaming, memory,
+                    temperature, timeout, logRequests, logResponses, streaming, memory.get(),
                     moderation, customProperties);
         } catch (ConfigException e) {
             throw new ConfigValidationException(
@@ -268,10 +272,36 @@ public record LlmConfig(
     }
 
     /**
+     * Reads {@code moderation.enabled}, refusing a non-object {@code moderation} entry.
+     *
+     * @param name the configuration name, for the message
+     * @param reader the block reader
+     * @return whether moderation is enabled
+     * @throws ConfigValidationException if {@code moderation} is present and is not a block
+     * @implNote Asking only for {@code moderation.enabled} lets Typesafe Config's
+     *     {@code hasPath} return {@code false} when {@code moderation = true}, which then
+     *     falls through to {@code requireNoUnknownKeys} and reports {@code moderation} as a
+     *     key this library does not know instead of a malformed block.
+     */
+    private static boolean readModeration(String name, BlockReader reader) {
+        if (!reader.has("moderation")) {
+            return false;
+        }
+        ConfigValue value = reader.value("moderation");
+        if (!(value instanceof ConfigObject)) {
+            throw new ConfigValidationException("llm." + name + ".moderation"
+                    + " must be a block, but is of type " + value.valueType()
+                    + " (" + value.origin().description() + ")");
+        }
+        BlockReader moderation = reader.scoped("moderation");
+        return moderation.has("enabled") && moderation.bool("enabled");
+    }
+
+    /**
      * Renders the {@code custom-properties} block as the text a handler receives.
      *
      * @param name the configuration name, for the message
-     * @param block the merged block
+     * @param reader the block reader
      * @return the block as JSON, or {@code "{}"} when the file has none
      * @throws ConfigValidationException if it is present but is not a block
      * @implNote The library carries this as text and interprets none of it (ADR-0055).
@@ -328,19 +358,19 @@ public record LlmConfig(
     static MemoryConfig parseMemory(String name, Config memoryOnly) {
         BlockReader reader = new BlockReader(memoryOnly);
         try {
-            Optional<MemoryConfig> memory = readMemory(name, reader);
+            Supplier<Optional<MemoryConfig>> memory = readMemory(name, reader);
             reader.requireNoUnknownKeys(name);
             reader.rethrowFirstMissing();
-            return memory.orElseThrow();
+            return memory.get().orElseThrow();
         } catch (ConfigException e) {
             throw new ConfigValidationException(
                     "llm." + name + ".memory is not valid: " + e.getMessage(), e);
         }
     }
 
-    private static Optional<MemoryConfig> readMemory(String name, BlockReader block) {
+    private static Supplier<Optional<MemoryConfig>> readMemory(String name, BlockReader block) {
         if (!block.has("memory")) {
-            return Optional.empty();
+            return Optional::empty;
         }
         BlockReader memory = block.scoped("memory");
         if (!memory.has("type")) {
@@ -354,14 +384,16 @@ public record LlmConfig(
                 requireNotSetForType(name, memory, type, "max-tokens",
                         "allow-remote-token-counting");
                 int maxMessages = memory.requiredInt("max-messages");
-                yield built(memory, () -> new MemoryConfig.MessageWindow(maxMessages));
+                yield () -> Optional.of(buildMemory(name, memory, "max-messages",
+                        () -> new MemoryConfig.MessageWindow(maxMessages)));
             }
             case "token-window" -> {
                 requireNotSetForType(name, memory, type, "max-messages");
                 int maxTokens = memory.requiredInt("max-tokens");
                 boolean remote = memory.has("allow-remote-token-counting")
                         && memory.bool("allow-remote-token-counting");
-                yield built(memory, () -> new MemoryConfig.TokenWindow(maxTokens, remote));
+                yield () -> Optional.of(buildMemory(name, memory, "max-tokens",
+                        () -> new MemoryConfig.TokenWindow(maxTokens, remote)));
             }
             default -> throw new ConfigValidationException("llm." + name + ".memory.type is '"
                     + type + "' (" + memory.value("type").origin().description() + ")."
@@ -370,22 +402,28 @@ public record LlmConfig(
     }
 
     /**
-     * Builds the memory variant, unless a required value of it was missing.
+     * Builds the memory variant after unknown-key and missing-key checks have run, adding
+     * the block name and value origin to any range failure.
      *
-     * @param memory a reader over the {@code memory} sub-block
-     * @param variant how to build it from the values read
-     * @return the variant, or empty when a value it needs was not there
-     * @implNote This is the one place in the parse that builds a validating object before the
-     *     block has been checked for unknown keys, and building it from a placeholder is what
-     *     made a misspelled {@code max-mesages} report {@code max-messages must be greater
-     *     than 0} — the missing key rather than the misspelling that hid it, which is the
-     *     failure ADR-0056 exists to prevent. The empty result never escapes: {@code
-     *     rethrowFirstMissing()} throws for the same missing value a moment later, after
-     *     {@code requireNoUnknownKeys} has had its say.
+     * @param name the configuration name, for the message
+     * @param memory a reader over the {@code memory} sub-block, for the value's origin
+     * @param key the bound key ({@code max-messages} or {@code max-tokens})
+     * @param variant how to build the variant from the values read
+     * @return the validated memory variant
+     * @throws ConfigValidationException naming {@code llm.<name>} and the value's origin
+     * @implNote Deferring construction until after {@code requireNoUnknownKeys} and
+     *     {@code rethrowFirstMissing} keeps a misspelling or missing key from being masked by
+     *     a range failure (ADR-0056), and adds the block name and origin that
+     *     {@link MemoryConfig}'s own constructors do not carry.
      */
-    private static Optional<MemoryConfig> built(
-            BlockReader memory, Supplier<MemoryConfig> variant) {
-        return memory.anyMissing() ? Optional.empty() : Optional.of(variant.get());
+    private static MemoryConfig buildMemory(
+            String name, BlockReader memory, String key, Supplier<MemoryConfig> variant) {
+        try {
+            return variant.get();
+        } catch (ConfigValidationException invalid) {
+            throw new ConfigValidationException("llm." + name + "." + invalid.getMessage()
+                    + " (" + memory.value(key).origin().description() + ")");
+        }
     }
 
     /**
