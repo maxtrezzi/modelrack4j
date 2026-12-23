@@ -152,6 +152,7 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0045](0045-publish-through-the-central-portal-from-a-release-profile.md) | Publish through the Central Portal, from a `release` profile, with the last step manual | Accepted |
 | [0064](0064-scan-dependencies-for-known-vulnerabilities-as-a-required-check.md) | Scan the dependencies for known vulnerabilities, as a required check and weekly | Accepted |
 | [0068](0068-publish-no-advisory-of-our-own-for-a-vulnerability-in-a-dependency.md) | Publish no advisory of our own for a vulnerability in a dependency | Accepted |
-| [0069](0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) | Key rules are declared in code and run on the raw block, before the defaults | Accepted |
+| [0069](0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) | Key rules are declared in code and run on the raw block, before the defaults | Accepted — when the log lines are written amended by ADR-0070 |
+| [0070](0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md) | Warn when an edit is overridden by a key rule, even if nothing is rebuilt | Accepted |
 | [0061](0061-work-lands-on-dev-and-main-carries-releases.md) | Work lands on `dev`; `main` carries releases only | Accepted — the release pull request's head amended by ADR-0067 |
 | [0067](0067-a-release-pull-request-records-main-as-a-parent.md) | A release pull request records `main` as a parent | Accepted |

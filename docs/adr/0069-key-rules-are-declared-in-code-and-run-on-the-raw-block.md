@@ -1,6 +1,6 @@
 # ADR-0069: Key rules are declared in code and run on the raw block, before the defaults
 
-- **Status:** Accepted
+- **Status:** Accepted — when the log lines are written amended by [ADR-0070](0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md)
 - **Date:** 2026-12-21
 - **Supersedes:** —
 - **Amends:** [ADR-0006](0006-named-configurations-with-per-name-diffing.md) — the per-name diff also compares the effects of the key rules

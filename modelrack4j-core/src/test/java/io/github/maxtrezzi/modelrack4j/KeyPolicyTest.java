@@ -20,11 +20,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
+import com.typesafe.config.ConfigObject;
 import com.typesafe.config.ConfigParseOptions;
 import dev.langchain4j.model.chat.ChatModel;
 import io.github.maxtrezzi.modelrack4j.KeyPolicy.Level;
 import io.github.maxtrezzi.modelrack4j.PolicyEffect.Effect;
+import io.github.maxtrezzi.modelrack4j.testing.RecordingLogs;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,9 +41,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Key rules an application declares in code on what its files may set (ADR-0069). */
 class KeyPolicyTest {
+
+    /** The merged layers before resolving, for a test that does not look at origins. */
+    private static final ConfigObject NOT_KNOWN = ConfigFactory.empty().root();
 
     @TempDir
     Path dir;
@@ -668,7 +677,7 @@ class KeyPolicyTest {
             // '*' matches any character, including line terminators (Pattern.DOTALL).
             Config multilineModel = ConfigFactory.parseString(
                     "provider = p, model-name = \"gpt-6.1\\nterra\", temperature = 0.7");
-            assertThatThrownBy(() -> policy.apply("SL", multilineModel))
+            assertThatThrownBy(() -> policy.apply("SL", multilineModel, NOT_KNOWN))
                     .isInstanceOf(ConfigValidationException.class);
         }
 
@@ -692,7 +701,7 @@ class KeyPolicyTest {
         private KeyPolicy.Applied apply(KeyPolicy policy, String block) {
             Config raw = ConfigFactory.parseString(block,
                     ConfigParseOptions.defaults().setOriginDescription("test layer"));
-            return policy.apply("SL", raw);
+            return policy.apply("SL", raw, raw.atPath("llm.SL").root());
         }
 
         private List<String> warnings(KeyPolicy.Applied applied) {
@@ -865,21 +874,348 @@ class KeyPolicyTest {
                             .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore())
                             .forBlock("B", ConfigKey.TIMEOUT, KeyRule.reject())
                             .build());
-            SnapshotLoader.Loaded<Void> first = loader.load(Map.of());
-            assertThat(first.toLog()).hasSize(2);
-            assertThat(warnings(first.toLog().get(0))).hasSize(1);
+            SnapshotLoader.Loaded<Void> first = loader.load(SnapshotLoader.Loaded.nothing());
+            assertThat(first.toLog()).singleElement().asString()
+                    .contains("llm.A.temperature").contains("WARN");
 
             // Second load with nothing changed: every bundle is carried over, nothing to log.
-            SnapshotLoader.Loaded<Void> unchanged = loader.load(first.bundles());
+            SnapshotLoader.Loaded<Void> unchanged = loader.load(first);
             assertThat(unchanged.toLog()).isEmpty();
 
             // A failing later block throws before returning any log lines for A.
             Files.writeString(f, block("A", "m", "temperature = 0.9")
                     + block("B", "m", "timeout = 5s"), StandardCharsets.UTF_8);
-            assertThatThrownBy(() -> loader.load(first.bundles()))
+            assertThatThrownBy(() -> loader.load(first))
                     .isInstanceOf(ConfigValidationException.class)
                     .hasMessageContaining("llm.B.timeout");
         }
+    }
+
+    /** The lines are really written, and only when the load they belong to is accepted. */
+    @Nested
+    @DisplayName("the log")
+    class TheLog {
+
+        private final KeyPolicy forced = KeyPolicy.builder()
+                .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(false))
+                .forAll(ConfigKey.TIMEOUT, KeyRule.reject())
+                .build();
+
+        private List<RecordingLogs.Line> lines() {
+            return RecordingLogs.of(KeyPolicy.class);
+        }
+
+        private void write(Path f, String hocon) throws IOException {
+            Files.writeString(f, hocon, StandardCharsets.UTF_8);
+            RecordingLogs.clear();
+        }
+
+        private LlmRegistry<Void> over(KeyPolicy policy, Path f) {
+            RecordingLogs.clear();
+            return LlmRegistry.builder().configFiles(List.of(f)).keyPolicy(policy).build();
+        }
+
+        @Test
+        @DisplayName("build() writes an override at WARN and a default at DEBUG")
+        void buildWritesTheLines() throws IOException {
+            KeyPolicy policy = KeyPolicy.builder()
+                    .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore())
+                    .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofSeconds(9)))
+                    .build();
+            try (LlmRegistry<Void> registry =
+                    over(policy, file(block("SL", "m", "temperature = 0.7")))) {
+                assertThat(lines()).extracting(RecordingLogs.Line::level).containsExactly(
+                        org.slf4j.event.Level.WARN, org.slf4j.event.Level.DEBUG);
+                assertThat(lines().get(0).text()).contains("llm.SL.temperature is set");
+                assertThat(lines().get(1).text()).contains("llm.SL.timeout is not set");
+            }
+        }
+
+        @Test
+        @DisplayName("a reload that rebuilds the bundle writes them, one that is refused does not")
+        void aReloadWritesTheLinesOnlyIfAccepted() throws IOException {
+            Path f = file(block("SL", "m", ""));
+            try (LlmRegistry<Void> registry = over(forced, f)) {
+                assertThat(lines()).isEmpty();
+
+                write(f, block("SL", "m", "log-requests = true, timeout = 5s"));
+                assertThatThrownBy(registry::reload).hasMessageContaining("llm.SL.timeout");
+                assertThat(lines()).isEmpty();
+
+                write(f, block("SL", "m2", "log-requests = true"));
+                assertThat(registry.reload()).isPresent();
+                assertThat(lines()).singleElement().extracting(RecordingLogs.Line::text)
+                        .asString().contains("llm.SL.log-requests = true");
+            }
+        }
+
+        @Test
+        @DisplayName("a store writes them once the layer is written, and not when writing fails")
+        void aStoreWritesTheLinesOnlyAfterTheCommit() throws IOException {
+            AtomicReference<String> text = new AtomicReference<>(block("SL", "m", ""));
+            AtomicReference<Boolean> full = new AtomicReference<>(true);
+            WritableConfigSource own = new WritableConfigSource() {
+                @Override
+                public String id() {
+                    return "row";
+                }
+
+                @Override
+                public String text() {
+                    return text.get();
+                }
+
+                @Override
+                public void write(String next) {
+                    assertThat(lines()).as("nothing is logged before the write").isEmpty();
+                    if (full.get()) {
+                        throw new UncheckedIOException(new IOException("disk full"));
+                    }
+                    text.set(next);
+                }
+            };
+            String edited = block("SL", "m", "log-requests = true");
+            try (LlmRegistry<Void> registry = LlmRegistry.builder()
+                    .sources(List.of(own)).keyPolicy(forced).build()) {
+                RecordingLogs.clear();
+                assertThatThrownBy(() -> registry.store(own, edited))
+                        .hasStackTraceContaining("disk full");
+                assertThat(lines()).isEmpty();
+
+                // The failed store left nothing behind, so the same text still warns.
+                full.set(false);
+                assertThat(registry.store(own, edited)).isEmpty();
+                assertThat(lines()).hasSize(1);
+
+                // And what the store reported, a later reload does not report again.
+                registry.reload();
+                assertThat(lines()).hasSize(1);
+            }
+        }
+
+        @Test
+        @DisplayName("an edit that a force overrides warns, although the bundle is kept and nothing changed")
+        void anOverriddenEditWarnsAlthoughNothingChanged() throws IOException {
+            Path f = file(block("SL", "m", ""));
+            try (LlmRegistry<Void> registry = over(forced, f)) {
+                LlmBundle<Void> before = registry.get("SL");
+
+                write(f, block("SL", "m", "log-requests = true"));
+                assertThat(registry.reload()).isEmpty();
+                assertThat(registry.get("SL")).isSameAs(before);
+                assertThat(lines()).singleElement().satisfies(line -> {
+                    assertThat(line.level()).isEqualTo(org.slf4j.event.Level.WARN);
+                    assertThat(line.text())
+                            .contains("llm.SL.log-requests = true").contains("key rule #1");
+                });
+
+                // The same value again, on another line and beside another edit: said already.
+                write(f, "\n\n# a comment\n" + block("SL", "m", "log-requests = true")
+                        + block("SH", "m", ""));
+                assertThat(registry.reload()).isPresent();
+                assertThat(lines()).isEmpty();
+
+                // Gone and back: it is new again.
+                write(f, block("SL", "m", "log-requests = false"));
+                registry.reload();
+                assertThat(lines()).isEmpty();
+                write(f, block("SL", "m", "log-requests = true"));
+                registry.reload();
+                assertThat(lines()).hasSize(1);
+            }
+        }
+
+        @Test
+        @DisplayName("a new value of an ignored key warns, and only for that key")
+        void aNewValueOfAnIgnoredKeyWarns() throws IOException {
+            KeyPolicy policy = KeyPolicy.builder()
+                    .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore())
+                    .forAll(ConfigKey.STREAMING, KeyRule.force(false))
+                    .build();
+            Path f = file(block("SL", "m", "temperature = 0.7, streaming = true"));
+            try (LlmRegistry<Void> registry = over(policy, f)) {
+                assertThat(lines()).hasSize(2);
+
+                write(f, block("SL", "m", "temperature = 0.3, streaming = true"));
+                assertThat(registry.reload()).isEmpty();
+                assertThat(lines()).singleElement().extracting(RecordingLogs.Line::text)
+                        .asString().contains("llm.SL.temperature");
+            }
+        }
+    }
+
+    @Nested
+    @DisplayName("naming the rule behind a refusal")
+    class NamingTheRule {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"timeout.conf", "memory/app.conf", "streaming/temperature.conf"})
+        @DisplayName("a key's name in the file's path does not blame the rule on that key")
+        void aPathDoesNotBlameARule(String name) throws IOException {
+            KeyPolicy policy = KeyPolicy.builder()
+                    .forAll(ConfigKey.TIMEOUT, KeyRule.force(Duration.ofSeconds(5)))
+                    .forAll(ConfigKey.STREAMING, KeyRule.force(true))
+                    .forAll(ConfigKey.MEMORY, KeyRule.force(new MemoryConfig.MessageWindow(5)))
+                    .build();
+            Path f = dir.resolve(name);
+            Files.createDirectories(f.getParent());
+            for (String mistake : List.of("temperature = hot", "temprature = 0.3")) {
+                Files.writeString(f, block("SL", "m", mistake), StandardCharsets.UTF_8);
+                assertThatThrownBy(() -> LlmRegistry.builder()
+                        .configFiles(List.of(f)).keyPolicy(policy).build())
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining(f.toString())
+                        .hasMessageNotContaining("key rule");
+            }
+        }
+
+        @ParameterizedTest
+        @CsvSource({"chat, 1", "stream, 2", "moderate, 3", "count, 4"})
+        @DisplayName("a value the provider refuses only while it builds the object names the rule")
+        void aLateRefusalNamesTheRule(String step, int position) {
+            KeyPolicy policy = KeyPolicy.builder()
+                    .forAll(ConfigKey.TEMPERATURE, KeyRule.force(0.5))
+                    .forAll(ConfigKey.STREAMING, KeyRule.force(true))
+                    .forAll(ConfigKey.MODERATION_ENABLED, KeyRule.force(true))
+                    .forAll(ConfigKey.MEMORY,
+                            KeyRule.defaultTo(new MemoryConfig.TokenWindow(800, false)))
+                    .build();
+            assertThatThrownBy(() -> registry(policy,
+                    blockForProvider("SL", "fake-late-refusal", step, "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("refuses only when it builds the object")
+                    .hasMessageContaining("(set by key rule #" + position + " of")
+                    .satisfies(refused -> {
+                        assertThat(refused.getMessage().split("key rule #")).hasSize(2);
+                        assertThat(refused.getStackTrace()[0].getClassName())
+                                .contains("FakeLateRefusalProviderFactory");
+                    });
+        }
+
+        @Test
+        @DisplayName("a block named like a key does not blame the rule on that key for a provider's refusal")
+        void aBlockNamedLikeAKeyDoesNotBlameItsRule() {
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.TEMPERATURE, KeyRule.force(0.5))
+                    .forAll(ConfigKey.STREAMING, KeyRule.force(true)).build(),
+                    blockForProvider("temperature", "fake-late-refusal", "stream", "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("llm.temperature uses streaming = true")
+                    .hasMessageContaining("(set by key rule #2 of")
+                    .hasMessageNotContaining("key rule #1");
+        }
+
+        @Test
+        @DisplayName("a provider that produces nothing for a forced capability names the rule")
+        void aMissingModelNamesTheRule() {
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.TEMPERATURE, KeyRule.force(0.5))
+                    .forAll(ConfigKey.STREAMING, KeyRule.force(true)).build(),
+                    blockForProvider("SL", "fake-incomplete", "m", "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("produced no streaming chat model")
+                    .hasMessageContaining("(set by key rule #2 of")
+                    .hasMessageNotContaining("key rule #1");
+        }
+    }
+
+    @Nested
+    @DisplayName("where a key is written")
+    class WhereAKeyIsWritten {
+
+        private String refusal(KeyPolicy policy, Path... layers) {
+            try (LlmRegistry<Void> accepted = LlmRegistry.builder()
+                    .configFiles(List.of(layers)).keyPolicy(policy).build()) {
+                throw new AssertionError("the policy accepted " + accepted.names());
+            } catch (ConfigValidationException refused) {
+                return refused.getMessage();
+            }
+        }
+
+        private final KeyPolicy noTemperature = KeyPolicy.builder()
+                .forAll(ConfigKey.TEMPERATURE, KeyRule.reject()).build();
+
+        @Test
+        @DisplayName("a value written as a substitution is reported at its own line")
+        void aSubstitutionIsReportedAtItsOwnLine() throws IOException {
+            Path f = file("""
+                    shared.t = 0.4
+                    llm.SL {
+                      provider = fake-local
+                      model-name = m
+                      temperature = ${shared.t}
+                    }
+                    """);
+            assertThat(refusal(noTemperature, f)).contains("is set (" + f + ": 5)");
+            // PATH stands for any variable: the origin after resolving is "env variables".
+            Path g = file("""
+                    llm.SL {
+                      provider = fake-local
+                      model-name = m
+                      api-key = ${PATH}
+                    }
+                    """);
+            assertThat(refusal(KeyPolicy.builder()
+                    .forAll(ConfigKey.API_KEY, KeyRule.reject()).build(), g))
+                    .contains("is set (" + g + ": 4)")
+                    .doesNotContain("env variables");
+        }
+
+        @Test
+        @DisplayName("a key inside a block, and the line of a warning, are found the same way")
+        void aNestedKeyAndAWarningAreFoundTheSameWay() throws IOException {
+            Path f = file("""
+                    on = true
+                    llm.SL {
+                      provider = fake-local
+                      model-name = m
+                      moderation {
+                        enabled = ${on}
+                      }
+                    }
+                    """);
+            assertThat(refusal(KeyPolicy.builder()
+                    .forAll(ConfigKey.MODERATION_ENABLED, KeyRule.reject()).build(), f))
+                    .contains("is set (" + f + ": 6)");
+            RecordingLogs.clear();
+            try (LlmRegistry<Void> registry = LlmRegistry.builder().configFiles(List.of(f))
+                    .keyPolicy(KeyPolicy.builder().forAll(
+                            ConfigKey.MODERATION_ENABLED, KeyRule.ignore()).build())
+                    .build()) {
+                assertThat(RecordingLogs.of(KeyPolicy.class)).singleElement()
+                        .extracting(RecordingLogs.Line::text).asString()
+                        .contains("is set (" + f + ": 6)");
+            }
+        }
+
+        @Test
+        @DisplayName("a block that is itself a substitution says that the place is the value's")
+        void aSubstitutedBlockNamesTheValuesPlace() throws IOException {
+            Path f = file("""
+                    base {
+                      provider = fake-local
+                      model-name = m
+                      temperature = 0.4
+                    }
+                    llm.SL = ${base}
+                    """);
+            assertThat(refusal(noTemperature, f)).contains("is set (value from " + f + ": 4)");
+            // Merged with another layer, where asking the unresolved block throws instead.
+            Path over = file("llm.SL { timeout = 5s }\n");
+            assertThat(refusal(noTemperature, f, over))
+                    .contains("is set (value from " + f + ": 4)");
+        }
+    }
+
+    @Test
+    @DisplayName("a log line never shows the value it is about, even when printed as an object")
+    void aMessageDoesNotPrintTheOverriddenValue() {
+        Config raw = ConfigFactory.parseString("provider = p, api-key = \"file-secret\"");
+        KeyPolicy.Applied applied = KeyPolicy.builder()
+                .forAll(ConfigKey.API_KEY, KeyRule.ignore()).build()
+                .apply("SL", raw, NOT_KNOWN);
+        assertThat(applied.messages()).singleElement().asString()
+                .contains("llm.SL.api-key").doesNotContain("file-secret");
     }
 
     @Test

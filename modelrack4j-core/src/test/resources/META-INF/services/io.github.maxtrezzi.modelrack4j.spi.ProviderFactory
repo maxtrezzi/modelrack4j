@@ -15,3 +15,4 @@ io.github.maxtrezzi.modelrack4j.testing.FakeCountingProviderFactory
 io.github.maxtrezzi.modelrack4j.testing.FakePartialListenerProviderFactory
 io.github.maxtrezzi.modelrack4j.testing.FakePreContextProviderFactory
 io.github.maxtrezzi.modelrack4j.testing.FakeRecursiveProviderFactory
+io.github.maxtrezzi.modelrack4j.testing.FakeLateRefusalProviderFactory

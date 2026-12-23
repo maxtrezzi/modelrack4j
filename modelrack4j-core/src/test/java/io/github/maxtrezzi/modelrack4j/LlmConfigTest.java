@@ -68,6 +68,14 @@ class LlmConfigTest {
                 .hasMessageContaining("temperature");
     }
 
+    @Test
+    @DisplayName("a file that says temperature = NaN is rejected: HOCON reads the text as a number")
+    void temperatureNaNInAFileIsRejected() {
+        assertThatThrownBy(() -> LlmConfig.fromBlock("SL", block("temperature = NaN")))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageContaining("temperature must be between 0.0 and 2.0, was NaN");
+    }
+
     @ParameterizedTest
     @ValueSource(doubles = {0.0, 1.0, 2.0})
     @DisplayName("the accepted temperature range is inclusive at both ends")

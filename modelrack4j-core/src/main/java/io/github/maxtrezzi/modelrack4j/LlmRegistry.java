@@ -140,6 +140,16 @@ public final class LlmRegistry<T> implements AutoCloseable {
     private volatile Map<String, LlmBundle<T>> bundles;
 
     /**
+     * The last load that was accepted, which the next one is compared with. Guarded by
+     * {@link #reloadLock}.
+     *
+     * @implNote Not the same as {@link #bundles}: a load that changes no bundle publishes
+     *     nothing, but may still have found a value that a key rule overrides, and the next
+     *     load must not report that one again (ADR-0070).
+     */
+    private SnapshotLoader.Loaded<T> lastLoad;
+
+    /**
      * Empty when nothing notifies this registry, and again once closed.
      *
      * @implNote An {@link AtomicReference} rather than a volatile field because
@@ -152,12 +162,13 @@ public final class LlmRegistry<T> implements AutoCloseable {
     private final AtomicReference<ChangeNotifier> notifier = new AtomicReference<>();
 
     private LlmRegistry(List<Layer> layers, SnapshotLoader<T> loader,
-            Map<String, LlmBundle<T>> bundles) {
+            SnapshotLoader.Loaded<T> loaded) {
         this.layers = layers;
         this.sources = Layer.sourcesOf(layers);
         this.writableSources = writableAmong(this.sources);
         this.loader = loader;
-        this.bundles = bundles;
+        this.lastLoad = loaded;
+        this.bundles = loaded.bundles();
     }
 
     /**
@@ -411,7 +422,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
             SnapshotLoader.Loaded<T> staged;
             ReloadChange change;
             try {
-                staged = loader.load(previous);
+                staged = loader.load(lastLoad);
                 // Inside the try as well: everything that can fail must be reported, or
                 // reloadQuietly() would swallow it with no log and no listener called.
                 change = ReloadChange.between(previous, staged.bundles());
@@ -430,15 +441,26 @@ public final class LlmRegistry<T> implements AutoCloseable {
                 // A wakeup that turned out to change nothing: an unrelated file in a watched
                 // directory, a save that rewrote the same bytes, or an application asking
                 // for a reload after writing what was already there. Publishing here would
-                // hand out new instances of identical bundles for no reason.
+                // hand out new instances of identical bundles for no reason. The key rules
+                // may still have a new value to warn about.
+                accepted(staged);
                 return Optional.empty();
             }
 
             bundles = staged.bundles();   // THE swap: one write, whole snapshot, nothing torn
-            staged.logEffects();
+            accepted(staged);
             notify(reloadListeners, change, "reload");
             return Optional.of(change);
         }
+    }
+
+    /**
+     * Records a load as the one the next is compared with, and writes what its key rules have
+     * to say. Called with {@link #reloadLock} held, and only once nothing can undo the load.
+     */
+    private void accepted(SnapshotLoader.Loaded<T> loaded) {
+        lastLoad = loaded;
+        loaded.logEffects();
     }
 
     /**
@@ -599,7 +621,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
         StagedWrite staged = StagedWrite.prepare(target, text);
         try {
             Map<String, LlmBundle<T>> previous = bundles;
-            SnapshotLoader.Loaded<T> next = loader.load(previous, staging(target, staged));
+            SnapshotLoader.Loaded<T> next = loader.load(lastLoad, staging(target, staged));
             ReloadChange change = ReloadChange.between(previous, next.bundles());
 
             bundles = next.bundles();   // published, but nobody is told: this is the caller's change
@@ -616,7 +638,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
                     bundles = previous;
                 }
             }
-            next.logEffects();
+            accepted(next);
             return change.isEmpty() ? Optional.empty() : Optional.of(change);
         } finally {
             staged.discard();
@@ -971,8 +993,8 @@ public final class LlmRegistry<T> implements AutoCloseable {
             try {
                 SnapshotLoader<T> loader = new SnapshotLoader<>(layers, customPropertiesHandler,
                         chatModelListeners, moderationModelListeners, keyPolicy);
-                loaded = loader.load(Map.of());
-                registry = new LlmRegistry<>(layers, loader, loaded.bundles());
+                loaded = loader.load(SnapshotLoader.Loaded.nothing());
+                registry = new LlmRegistry<>(layers, loader, loaded);
             } catch (RuntimeException e) {
                 // A bad layer must not leave a notifier the caller thinks we took ownership
                 // of: build() does not return, so nobody else can close it.

@@ -34,9 +34,10 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   `store()` with a `ConfigValidationException` that names the key, the file and line, and the
   rule; on a reload or a store the previous configuration stays live. A forced or default value
   goes through the same validation as a written one. What the rules changed is on the bundle,
-  in `policyEffects()`, as `IGNORED`, `FORCED` or `DEFAULTED`, without the value. The values of
-  `api-key` and `memory` are never printed, and user-info in `base-url` is hidden. Without a
-  policy, nothing changes.
+  in `policyEffects()`, as `IGNORED`, `FORCED` or `DEFAULTED`, without the value. An edit that a
+  rule overrides is logged at `WARN`, also when a reload changes nothing because of it
+  (ADR-0070). The values of `api-key` and `memory` are never printed, and user-info in `base-url`
+  is hidden. Without a policy, the rules change nothing.
 
 - **An eighth example, `KeyRules`** (`./run-rules.sh`), free: all four actions on two blocks,
   the effects on each bundle, and an edit that breaks a rule refused by the reload while the
@@ -51,6 +52,12 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   example when a file stops setting a key that a rule ignores. The parsed configuration is the
   same, but the bundle's report is not, so the bundle is rebuilt. Without a policy this cannot
   happen.
+
+### Fixed
+
+- **`temperature = NaN` is refused**, with the same message as any value outside 0.0–2.0. HOCON
+  reads that text as a number, and up to `0.5.0` it passed the check and reached the provider.
+  This applies with or without a policy.
 
 ## [0.5.0] — 2026-12-20
 

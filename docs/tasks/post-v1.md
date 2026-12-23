@@ -7601,7 +7601,7 @@ and `git diff origin/dev main` was empty.
 
 ### P63 — Key rules: reject, ignore, force or default a configuration key
 
-**Status:** Done, not yet merged — target 0.6.0 · **Branch:** `task/p63-key-policy` · [ADR-0069](../adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) (Accepted, amends ADR-0006) · no other ADR
+**Status:** Done, not yet merged — target 0.6.0 · **Branch:** `task/p63-key-policy` · [ADR-0069](../adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) (Accepted, amends ADR-0006) · [ADR-0070](../adr/0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md) (Accepted, amends ADR-0069)
 **Raised by:** the owner on 2026-12-18
 
 #### Why
@@ -7742,6 +7742,38 @@ ADR-0069 is `Accepted` with these answers, and ADR-0006's status line names the 
     `LlmRegistry`, `SnapshotLoader`, `part-2-reference.md`, `README.md` and the missing `rules`
     entry at `AGENTS.md:246` were updated.
 
+- **Second review, 2026-12-23.** An independent pass over the branch after the fixes above. Each
+  finding was reproduced by running the branch, and the owner approved the changes the same day:
+  - **The rule named in an error could be the wrong one.** The attribution added by the first
+    review searched the whole message for the key, and a message holds file paths: with a rule on
+    `timeout`, a wrong `temperature` in a file called `timeout.conf` was reported as "set by key
+    rule #1". `memory/app.conf` did the same. `ConfigValidationException` now carries the key it
+    is about, package-private, and the rule is found by that. Only a provider's refusal is still
+    searched, because a factory receives an `LlmConfig` and never sees a path.
+  - **A refusal while the bundle is built did not name the rule.** `defaultTo` a `TokenWindow` on
+    an OpenAI model the tokenizer does not know failed inside `createTokenCountEstimator`, about a
+    `memory` the file does not have. The four `create` calls now go through the same step as
+    `validate`. A malformed forced `base-url` is not such a case: all six providers accept it when
+    they build the model.
+  - **`reject` named the wrong line for a substitution.** `api-key = ${VAR}` was reported at
+    `env variables`, and `temperature = ${shared.t}` at the line of `shared.t`, with the advice to
+    remove it. Resolving replaces the origin, so it is now read from the merged layers before
+    they are resolved. A block that is itself a substitution still cannot be read, and the
+    message then says `value from …`.
+  - **An edit that a `force` overrides at run time was silent.** ADR-0070 decides it: a reload
+    that keeps the bundle now warns about a value that was not there at the last accepted load.
+    This includes a new value of an ignored key.
+  - **No test noticed when the log lines were not written.** With the three calls to
+    `logEffects()` removed from `LlmRegistry`, all 309 core tests passed, and the class was not
+    among those the mutation run covered. Core's tests now have an SLF4J binding of their own,
+    `RecordingLogs`, which adds no dependency.
+  - **`temperature = NaN` in a file was accepted by `0.5.0`**, measured with the artifact from
+    Central, and is refused since the first review. The CHANGELOG said that nothing changes
+    without a policy; it now has a *Fixed* entry. The comment in `LlmConfig` said only a rule can
+    bring a `NaN`, and a file can too.
+  - **A misspelled scope does nothing, in silence**, for example `forProvider("opnai", ...)`. It
+    stays that way, because a reload may add the block later, and the manual now says so.
+
 #### Mutation tests, 2026-12-21 and 2026-12-23
 
 PIT on the new and changed classes with the module's own configuration and `-DtargetClasses`
@@ -7763,10 +7795,26 @@ narrowed to them:
     `toLog` is populated are tested; delivery to a binding is SLF4J's part.
   - `BlockScope.hashCode`, `KeyRule.hashCode` and `KeyPolicy.hashCode` returning `0`: legal
     hashes; equality is tested for all three.
+- **2026-12-23, after the second review (the nine classes, plus `LlmRegistry*`, `ConfigLoader*` and
+  `ConfigValidationException*`):** **351 mutants, 347 killed, 0 without coverage.** The four
+  survivors are the three `hashCode` above and `Optional.empty()` replaced by itself in
+  `LlmRegistry.reload`, an equivalent mutant. The two that wrote to SLF4J are killed now. The run
+  before this one had a fifth survivor that was a real gap: nothing tested a provider's refusal of
+  a block named like a key.
 
 #### Verified
 
-On 2026-12-23, on this branch:
+On 2026-12-23, on this branch, after the second review:
+
+- `mvn clean verify` from the root: BUILD SUCCESS across all 10 modules, 419 tests, 0 failures. Two
+  were skipped, because the run was made as `root`, which ignores the file permissions they rely
+  on. Core runs 328 tests, of which 57 are in `KeyPolicyTest`.
+- The findings of the second review were run again as a separate program against the fixed
+  classes, with a real SLF4J binding: each message and log line is as described above.
+- The `KeyRules` example ran and printed all four steps as before.
+- `build/check-docs.py`: 70 ADRs, no problems found.
+
+Before it, after the first review:
 
 - `mvn clean verify` from the root: BUILD SUCCESS across all 10 modules (400 tests total, 0
   failures, 0 skipped). Core runs 309 tests, of which 39 are in `KeyPolicyTest` and 44 in

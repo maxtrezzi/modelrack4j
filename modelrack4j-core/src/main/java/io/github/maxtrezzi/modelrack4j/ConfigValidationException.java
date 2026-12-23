@@ -34,12 +34,19 @@ public final class ConfigValidationException extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
     /**
+     * The path of the block's key this failure is about, such as {@code timeout}, or null when
+     * it is not about one key.
+     */
+    private final transient String key;
+
+    /**
      * Creates an exception describing what is wrong with the configuration.
      *
      * @param message what failed validation, and where
      */
     public ConfigValidationException(String message) {
         super(message);
+        this.key = null;
     }
 
     /**
@@ -50,6 +57,30 @@ public final class ConfigValidationException extends RuntimeException {
      * @param cause the underlying failure, typically from the config parser
      */
     public ConfigValidationException(String message, Throwable cause) {
+        this(message, cause, null);
+    }
+
+    /**
+     * Creates an exception about one key of a block.
+     *
+     * @param message what failed validation, and where
+     * @param cause the underlying failure, or null
+     * @param key the key's path inside the block, or null when the failure is not about one key
+     * @implNote Lets {@link KeyPolicy} name the rule that set the key without searching the
+     *     message for it. A message also holds file paths, so searching blamed a rule on
+     *     {@code timeout} for any failure in a file called {@code timeout.conf}.
+     */
+    ConfigValidationException(String message, Throwable cause, String key) {
         super(message, cause);
+        this.key = key;
+    }
+
+    /**
+     * Returns the key this failure is about.
+     *
+     * @return the key's path inside the block, or null when the failure is not about one key
+     */
+    String key() {
+        return key;
     }
 }

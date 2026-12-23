@@ -26,6 +26,9 @@ import java.util.regex.Pattern;
  * <p>The scope is decided on the block as written, before any rule runs: its name, its
  * {@code provider} and its {@code model-name}. A rule cannot change those keys, so the scope of
  * a block does not depend on the order of the rules.
+ *
+ * <p>A scope that covers no block is not an error, because a reload may add the block later. A
+ * misspelled provider id or block name therefore makes a rule that does nothing, in silence.
  */
 public final class BlockScope {
 

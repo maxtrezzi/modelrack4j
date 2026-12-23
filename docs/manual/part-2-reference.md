@@ -571,6 +571,12 @@ A rule has a scope, a key and an action.
 
 `rule(BlockScope, ConfigKey, KeyRule)` takes a scope made with `BlockScope` directly.
 
+**A scope that covers no block is not an error.** A reload may add the block later, so the
+library cannot tell a rule that waits for one from a misspelled name:
+`forProvider("opnai", ...)` does nothing, and nothing says so. If a rule protects something, such
+as `force(false)` on `LOG_REQUESTS`, prefer `forAll(...)`, or check `policyEffects()` on the
+bundles in a test of your application.
+
 The keys are the constants of `ConfigKey`: `TEMPERATURE` (`Double`), `TIMEOUT` (`Duration`),
 `LOG_REQUESTS`, `LOG_RESPONSES`, `STREAMING` and `MODERATION_ENABLED` (`Boolean`), `BASE_URL` and
 `API_KEY` (`String`), and `MEMORY` (`MemoryConfig`). The compiler checks the type of a value:
@@ -589,7 +595,12 @@ What is guaranteed:
   added.
 - **A rule changes what the file says, not what the library accepts.** A forced or default value
   goes through the same validation as a written one, and the error names the rule: `force(3.0)`
-  on `TEMPERATURE` fails with `temperature must be between 0.0 and 2.0`, naming the rule.
+  on `TEMPERATURE` fails with `temperature must be between 0.0 and 2.0`, naming the rule. This
+  includes a value that the provider refuses only when it builds the model.
+- **The file and line are those of the key.** For `api-key = ${OPENAI_API_KEY}` the message names
+  the line where `api-key` is written, not the variable. There is one exception. When the whole block is a
+  substitution, such as `SH = ${llm.SL}`, the message says `value from …` and names the place the
+  value comes from.
 - **A forced `memory` replaces the whole block.** It does not merge with the file's block.
 - **The rules are fixed at `build()`.** Every reload and every [`store()`](#storing-a-layer-back)
   is checked against the same policy. A text that a `reject` rule forbids is refused like any
@@ -602,8 +613,11 @@ What is guaranteed:
   `LlmConfig.toString()`.
 
 The log lines are written when a bundle is built, and only once the whole snapshot is published
-(and, for a `store()`, committed). A bundle carried over unchanged by a reload logs nothing
-again.
+(and, for a `store()`, committed). A reload that keeps a bundle writes a `WARN` only for a value
+that a rule overrides and that was not in the file at the last load. So if someone adds
+`log-requests = true` while the application runs and a rule forces `false`, `reload()` returns
+empty because nothing changed, but the log says why. While the bundle is kept, the same value is
+not reported again.
 
 ### Configuration that is not a file
 
@@ -1181,7 +1195,7 @@ no-provider notice and everything below is discarded.
 | `io.github.maxtrezzi.modelrack4j.LlmRegistry` | `WARN` | A reload was rejected, with the cause. **Logged whether or not you registered `onReloadFailure`.** |
 | `io.github.maxtrezzi.modelrack4j.LlmRegistry` | `ERROR` | An `onReload` or `onReloadFailure` listener threw. The reload itself is unaffected. |
 | `dev.langchain4j.model.chat.ChatModelListenerUtils` | `WARN` | A [model listener](#listeners-on-the-models) threw during a call. This is LangChain4j's own log line, not the library's; the call itself is unaffected. |
-| `io.github.maxtrezzi.modelrack4j.KeyPolicy` | `WARN` | A [key rule](#key-rules) ignored a key the file set, or forced a value different from the file's. Written when the bundle is built. |
+| `io.github.maxtrezzi.modelrack4j.KeyPolicy` | `WARN` | A [key rule](#key-rules) ignored a key the file set, or forced a value different from the file's. Written when the bundle is built, and when a reload finds a new value that a rule overrides. |
 | `io.github.maxtrezzi.modelrack4j.KeyPolicy` | `DEBUG` | A `defaultTo` rule gave a value to a key the file did not set. |
 | `io.github.maxtrezzi.modelrack4j.ConfigWatcher` | `ERROR` | A reload callback threw. Watching continues. |
 | `io.github.maxtrezzi.modelrack4j.ConfigWatcher` | `DEBUG` | A watched directory cannot be re-registered yet; the watch service did not close cleanly. |
@@ -1553,6 +1567,7 @@ Deliberate and permanent:
 | `is not shaped like a GLM key` | `api-key` on GLM is not `id.secret`, or its secret half is under 16 bytes | GLM signs a token with the two halves instead of sending the key, so a wrong shape fails before any call. Copy the key again in full. |
 | `` `temperature` is deprecated for this model `` | A non-default `temperature` on a model that rejects one, such as `claude-sonnet-5` | Remove the key. The model then uses its own sampling settings. To catch it at load time next time, add `forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())`: see *[Key rules](#key-rules)*. |
 | `` llm.SL.temperature is set (…), but key rule #1 … forbids it `` | A `reject` [key rule](#key-rules) of your application covers a key the file sets | Remove the key from the file. The rule is in your code, not in a file, so it cannot be turned off from the configuration. |
+| An edit changes nothing, and the log says `is replaced with … by key rule #1` or `is ignored by key rule #1` | A `force` or `ignore` [key rule](#key-rules) of your application decides that key | Nothing to correct in the file. If the value has to change, change the rule in the code. |
 | `` Key rule #2 (…) can never apply `` | An earlier rule on the same key covers every block, or has the same scope | Move the narrower rule before the wider one, or remove it. |
 | `UnknownConfigurationException` at runtime | The name was removed from the configuration while running | Catch it and re-read `names()`, or keep the block. The exception's `configurationName()` gives the name that was asked for. |
 | `watch(true) watches configuration files, and none of these layers is one` | `watch(true)` where no layer is a file — every one is a database row, or your own `ConfigSource` | There is nothing the library can watch. Call `reload()` when the configuration changes, or pass a `ChangeNotifier`. One file layer among the others is enough to watch that file. |

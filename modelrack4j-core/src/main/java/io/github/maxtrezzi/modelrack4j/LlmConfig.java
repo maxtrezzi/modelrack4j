@@ -104,18 +104,17 @@ public record LlmConfig(
         requireNotBlankIfPresent(name, apiKey, "api-key");
         requireNotBlankIfPresent(name, baseUrl, "base-url");
         if (timeout.isZero() || timeout.isNegative()) {
-            throw new ConfigValidationException(
-                    "llm." + name + ".timeout must be positive, was " + timeout);
+            throw refused(name, "timeout", "must be positive, was " + timeout);
         }
         // Providers disagree on the upper bound, so this only rejects values no provider
-        // accepts rather than pretending to know each provider's ceiling. Double.isNaN is
-        // checked explicitly because NaN compares false to both bounds (and KeyPolicy can
-        // inject a Java Double directly without passing through HOCON text parsing).
+        // accepts rather than pretending to know each provider's ceiling. NaN is checked
+        // explicitly because it compares false to both bounds, and it can arrive from a file
+        // as well as from a key rule: Typesafe Config reads the text NaN as that number.
         if (temperature.isPresent()) {
             double value = temperature.get();
             if (Double.isNaN(value) || value < 0.0 || value > 2.0) {
-                throw new ConfigValidationException("llm." + name
-                        + ".temperature must be between 0.0 and 2.0, was " + value);
+                throw refused(name, "temperature",
+                        "must be between 0.0 and 2.0, was " + value);
             }
         }
     }
@@ -131,10 +130,14 @@ public record LlmConfig(
     private static void requireNotBlankIfPresent(
             String name, Optional<String> value, String key) {
         if (value.isPresent() && value.get().isBlank()) {
-            throw new ConfigValidationException("llm." + name + "." + key
-                    + " is present but blank. Remove the key, or set it to null"
+            throw refused(name, key, "is present but blank. Remove the key, or set it to null"
                     + " to clear one set by a lower layer");
         }
+    }
+
+    /** A failure about one key, which carries the key so that a rule on it can be named. */
+    private static ConfigValidationException refused(String name, String key, String what) {
+        return new ConfigValidationException("llm." + name + "." + key + " " + what, null, key);
     }
 
     private static void requireText(String name, String value, String key) {

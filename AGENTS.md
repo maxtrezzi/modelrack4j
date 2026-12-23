@@ -361,7 +361,15 @@ wrote looks the same as one it did. The rules come only from code, never from a 
 file that could declare them could also remove its own protection. Bundle reuse and
 `ReloadChange` compare the configuration **and** `policyEffects()`: a file that stops setting
 an ignored key parses to the same `LlmConfig`, and comparing the configuration alone left the
-old `IGNORED` report live.
+old `IGNORED` report live. Three more things here look like detail and are not. **A refusal
+carries its key** (`ConfigValidationException.key()`, package-private), which is how the message
+names the rule: searching the message for the key blamed a rule on `timeout` for any error in a
+file called `timeout.conf`. Only a provider's refusal is searched, because a factory never sees a
+path. **Where a key is written is read from the merged layers before they are resolved**
+(`ConfigLoader.Merged.written`), because resolving gives `api-key = ${VAR}` the origin
+`env variables`; every value still comes from the resolved one. **A carried bundle can still have
+something to log (ADR-0070)**, so the registry keeps the last accepted load beside the snapshot:
+do not move the logging into the build of a bundle.
 
 **A layer is a `ConfigSource`, not a file (ADR-0042).** `ConfigSource` is `id()` plus
 `text()` and names no file, path or URL, so a layer can be a database row; `ChangeNotifier`

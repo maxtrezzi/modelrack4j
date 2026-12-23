@@ -18,6 +18,7 @@ package io.github.maxtrezzi.modelrack4j;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigException;
 import com.typesafe.config.ConfigFactory;
+import com.typesafe.config.ConfigObject;
 import com.typesafe.config.ConfigRenderOptions;
 import com.typesafe.config.ConfigValue;
 import com.typesafe.config.ConfigValueFactory;
@@ -28,6 +29,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,10 +60,11 @@ import org.slf4j.LoggerFactory;
  *
  * <p>What the rules changed is recorded on the bundle, in {@link LlmBundle#policyEffects()}.
  * An {@code ignore} that removes a value the file set, and a {@code force} that replaces a
- * different value, are logged at {@code WARN} when the bundle is built; a {@code defaultTo}
- * that fills a key in is logged at {@code DEBUG}. The values of {@code api-key} and
- * {@code memory} are never printed, and user-info in {@code base-url} is hidden as in
- * {@link LlmConfig#toString()}.
+ * different value, are logged at {@code WARN}; a {@code defaultTo} that fills a key in is
+ * logged at {@code DEBUG}. The lines are written when the bundle is built, and also when a
+ * reload keeps the bundle but finds a new value that a rule overrides (ADR-0070). The values of
+ * {@code api-key} and {@code memory} are never printed, and user-info in {@code base-url} is
+ * hidden as in {@link LlmConfig#toString()}.
  */
 public final class KeyPolicy {
 
@@ -82,11 +85,89 @@ public final class KeyPolicy {
         }
     }
 
-    /** Severity of a log line emitted when a bundle is built. */
+    /** Severity of a log line. */
     enum Level { WARN, DEBUG }
 
-    /** A log line, at WARN or at DEBUG. */
-    record Message(Level level, String text) {
+    /**
+     * A log line about one key.
+     *
+     * @param level its severity
+     * @param key the key the rule acted on
+     * @param overridden the file's value that the rule ignored or replaced, or null when the
+     *     file set none. It may be a secret: it is only compared, never printed
+     * @param text the line
+     */
+    record Message(Level level, ConfigKey<?> key, ConfigValue overridden, String text) {
+
+        /**
+         * Tells whether another load said the same thing about the same value.
+         *
+         * @implNote Not {@code equals}: the text names a line, which moves when something
+         *     above it is edited. {@link ConfigValue} compares without its origin.
+         */
+        boolean repeats(Message other) {
+            return key == other.key && Objects.equals(overridden, other.overridden);
+        }
+
+        void log() {
+            if (level == Level.WARN) {
+                log.warn(text);
+            } else {
+                log.debug(text);
+            }
+        }
+
+        /** Leaves the overridden value out, because it may be a secret. */
+        @Override
+        public String toString() {
+            return level + " " + text;
+        }
+    }
+
+    /**
+     * One block as the layers wrote it.
+     *
+     * @param name the block name
+     * @param raw the block after the layers are merged and resolved, without the library's
+     *     defaults
+     * @param written the root of the merged layers before they are resolved, which says where a
+     *     key is written
+     */
+    private record Source(String name, Config raw, ConfigObject written) {
+
+        String path(String key) {
+            return SnapshotLoader.ROOT_PATH + "." + name + "." + key;
+        }
+
+        /**
+         * Says where a key is written.
+         *
+         * @param key the key's path inside the block, which the block sets
+         * @return the file and line, or where the value comes from when that is all there is
+         * @implNote Resolving replaces the origin of a value written as {@code ${VAR}} with the
+         *     origin of what it stands for: {@code env variables}, or the line that defines
+         *     another key. A message that says to remove the key would then point at a line that
+         *     must stay, so the origin is read before resolving. A block that is itself written
+         *     as a substitution cannot be read then. For its keys the message says that the
+         *     place is the value's.
+         */
+        String originOf(String key) {
+            ConfigValue value = member(member(written, SnapshotLoader.ROOT_PATH), name);
+            for (String step : key.split("\\.")) {
+                value = member(value, step);
+            }
+            return value != null
+                    ? value.origin().description()
+                    : "value from " + raw.getValue(key).origin().description();
+        }
+
+        private static ConfigValue member(ConfigValue parent, String key) {
+            try {
+                return parent instanceof ConfigObject object ? object.get(key) : null;
+            } catch (ConfigException.NotResolved substituted) {
+                return null;
+            }
+        }
     }
 
     /**
@@ -94,52 +175,65 @@ public final class KeyPolicy {
      *
      * @param block the block the library's parse reads next
      * @param effects what the rules changed, in declaration order
-     * @param messages the log lines to write if the bundle is built
+     * @param messages the log lines that go with them
      * @param appliedRules the rules that changed or removed a key in this block, used to
      *     name the rule when later validation rejects that key (ADR-0069, point 7)
      */
     record Applied(Config block, List<PolicyEffect> effects, List<Message> messages,
             List<PolicyRule<?>> appliedRules) {
 
-        /** Writes the messages. Called only for a bundle that is built, not one carried over. */
-        void log() {
-            for (Message message : messages) {
-                if (message.level() == Level.WARN) {
-                    log.warn(message.text());
-                } else {
-                    log.debug(message.text());
-                }
-            }
+        /**
+         * Returns the log lines that an earlier load of the same block did not have.
+         *
+         * @param earlier the lines of that load
+         * @return the lines about a value it did not find (ADR-0070)
+         */
+        List<Message> messagesNotIn(List<Message> earlier) {
+            return messages.stream()
+                    .filter(message -> earlier.stream().noneMatch(message::repeats))
+                    .toList();
         }
 
         /**
-         * Names the rule(s) that supplied or removed the offending key when validation
-         * rejects a block (ADR-0069, point 7).
+         * Names the rule that supplied or removed the key this library refused.
          *
-         * <p>Typesafe Config preserves a value's {@code ConfigOrigin} only in its own parse
-         * errors; {@link LlmConfig}'s constructor and provider capability checks operate on
-         * plain Java values and would otherwise lose the rule origin.
+         * @param error a failure raised by this library for this block
+         * @return an exception that also names the rule, or {@code error} itself when it is
+         *     about no key, or about one that no rule changed
+         */
+        ConfigValidationException attribute(ConfigValidationException error) {
+            return naming(error, rule -> rule.key().path().equals(error.key()));
+        }
+
+        /**
+         * Names the rules behind the keys that a provider's refusal mentions.
          *
          * @param blockName the configuration block name
-         * @param error the validation failure raised for this block
-         * @return an exception naming the rule(s) that touched the rejected key, or
-         *     {@code error} unchanged when no applied rule matches or the origin is already
-         *     present
+         * @param error a failure raised by the provider's factory for this block
+         * @return an exception that also names the rules, or {@code error} itself when it
+         *     mentions no key that a rule changed
+         * @implNote A factory can only say in words which key it refuses, so here the message
+         *     is searched. That is safe for a provider and not for this library's own
+         *     messages: a factory receives an {@link LlmConfig}, which has no file or line, so
+         *     its message holds no path that could look like a key.
          */
-        ConfigValidationException attribute(String blockName, ConfigValidationException error) {
-            if (appliedRules.isEmpty()) {
-                return error;
-            }
+        ConfigValidationException attributeProviderRefusal(
+                String blockName, ConfigValidationException error) {
             String message = Objects.requireNonNullElse(error.getMessage(), "");
             String prefix = SnapshotLoader.ROOT_PATH + "." + blockName;
-            // Strip the leading "llm.<name>" so a block named e.g. "temperature" cannot
-            // match a rule on ConfigKey.TEMPERATURE when another key of that block failed.
+            // Without the leading "llm.<name>", so that a block called "temperature" does not
+            // match a rule on that key when the provider refuses another one.
             String body = message.startsWith(prefix)
                     ? message.substring(prefix.length())
                     : message;
+            return naming(error, rule -> mentionsKey(body, rule.key().path()));
+        }
+
+        private ConfigValidationException naming(
+                ConfigValidationException error, Predicate<PolicyRule<?>> concerned) {
             List<String> notes = new ArrayList<>();
             for (PolicyRule<?> rule : appliedRules) {
-                if (mentionsKey(body, rule.key().path()) && !message.contains(rule.origin())) {
+                if (concerned.test(rule)) {
                     String verb = rule.rule().action() == KeyRule.Action.IGNORE
                             ? "removed by "
                             : "set by ";
@@ -149,8 +243,12 @@ public final class KeyPolicy {
             if (notes.isEmpty()) {
                 return error;
             }
-            return new ConfigValidationException(
-                    message + " (" + String.join("; ", notes) + ")", error.getCause());
+            ConfigValidationException named = new ConfigValidationException(
+                    error.getMessage() + " (" + String.join("; ", notes) + ")",
+                    error.getCause(), error.key());
+            // The place that refused the value, which is more use than this line.
+            named.setStackTrace(error.getStackTrace());
+            return named;
         }
     }
 
@@ -182,15 +280,19 @@ public final class KeyPolicy {
      * Applies the rules to one block.
      *
      * @param name the block name
-     * @param raw the block after the layers are merged, without the library's defaults
+     * @param raw the block after the layers are merged and resolved, without the library's
+     *     defaults
+     * @param written the root of the same merged layers before they are resolved, used only to
+     *     say where a key is written
      * @return the block to parse, the effects, and the messages to log
      * @throws ConfigValidationException if a {@code reject} rule covers a key the block sets,
      *     or a rule cannot be applied to the block as written
      */
-    Applied apply(String name, Config raw) {
+    Applied apply(String name, Config raw, ConfigObject written) {
         if (rules.isEmpty()) {
             return new Applied(raw, List.of(), List.of(), List.of());
         }
+        Source source = new Source(name, raw, written);
         Config block = raw;
         List<PolicyEffect> effects = new ArrayList<>();
         List<Message> messages = new ArrayList<>();
@@ -199,17 +301,18 @@ public final class KeyPolicy {
         for (PolicyRule<?> rule : rules) {
             if (!decided.contains(rule.key()) && rule.scope().matches(name, raw)) {
                 decided.add(rule.key());
-                block = applyOne(name, raw, block, rule, effects, messages, appliedRules);
+                block = applyOne(source, block, rule, effects, messages, appliedRules);
             }
         }
         return new Applied(block, List.copyOf(effects), List.copyOf(messages),
                 List.copyOf(appliedRules));
     }
 
-    private static <V> Config applyOne(String name, Config raw, Config block, PolicyRule<V> rule,
+    private static <V> Config applyOne(Source source, Config block, PolicyRule<V> rule,
             List<PolicyEffect> effects, List<Message> messages, List<PolicyRule<?>> appliedRules) {
         ConfigKey<V> key = rule.key();
-        String where = "llm." + name + "." + key.path();
+        Config raw = source.raw();
+        String where = source.path(key.path());
         // Typesafe Config's hasPath("a.b") returns false rather than throwing when "a" is
         // not an object, and withValue("a.b", ...) would silently replace "a = true" with a
         // block. Refuse a malformed parent explicitly so the rule never hides a typo.
@@ -218,28 +321,27 @@ public final class KeyPolicy {
             String parent = key.path().substring(0, dot);
             if (raw.hasPath(parent)
                     && raw.getValue(parent).valueType() != ConfigValueType.OBJECT) {
-                ConfigValue bad = raw.getValue(parent);
-                throw new ConfigValidationException("llm." + name + "." + parent
-                        + " must be a block, but is of type " + bad.valueType() + " ("
-                        + bad.origin().description() + "), so " + where + " cannot be checked"
-                        + " by " + rule.origin() + ".");
+                throw new ConfigValidationException(source.path(parent)
+                        + " must be a block, but is of type " + raw.getValue(parent).valueType()
+                        + " (" + source.originOf(parent) + "), so " + where
+                        + " cannot be checked by " + rule.origin() + ".");
             }
         }
-        boolean set = raw.hasPath(key.path());
+        ConfigValue set = raw.hasPath(key.path()) ? raw.getValue(key.path()) : null;
         switch (rule.rule().action()) {
             case REJECT -> {
-                if (set) {
+                if (set != null) {
                     throw new ConfigValidationException(where + " is set ("
-                            + originOf(raw, key) + "), but " + rule.origin()
+                            + source.originOf(key.path()) + "), but " + rule.origin()
                             + " forbids it. Remove it from the file.");
                 }
                 return block;
             }
             case IGNORE -> {
-                if (set) {
+                if (set != null) {
                     effects.add(new PolicyEffect(key, PolicyEffect.Effect.IGNORED));
-                    messages.add(new Message(Level.WARN, where + " is set ("
-                            + originOf(raw, key) + ") and is ignored by "
+                    messages.add(new Message(Level.WARN, key, set, where + " is set ("
+                            + source.originOf(key.path()) + ") and is ignored by "
                             + rule.origin() + "."));
                     appliedRules.add(rule);
                 }
@@ -252,37 +354,35 @@ public final class KeyPolicy {
                 ConfigValue forced = key.toHocon(value, rule.origin());
                 effects.add(new PolicyEffect(key, PolicyEffect.Effect.FORCED));
                 appliedRules.add(rule);
-                if (set && !sameValue(name, raw, key, value)) {
-                    messages.add(new Message(Level.WARN, where + replaced(raw, key, forced)
-                            + " by " + rule.origin() + "."));
+                if (set != null && !sameValue(source.name(), raw, key, value)) {
+                    messages.add(new Message(Level.WARN, key, set, where
+                            + replaced(source.originOf(key.path()), key, set, forced) + " by "
+                            + rule.origin() + "."));
                 }
                 return block.withValue(key.path(), forced);
             }
             case DEFAULT -> {
-                if (set) {
+                if (set != null) {
                     return block;
                 }
                 V value = rule.rule().value().orElseThrow();
                 effects.add(new PolicyEffect(key, PolicyEffect.Effect.DEFAULTED));
                 appliedRules.add(rule);
-                messages.add(new Message(Level.DEBUG, where + " is not set, and is given a"
-                        + " value by " + rule.origin() + "."));
+                messages.add(new Message(Level.DEBUG, key, null, where + " is not set, and is"
+                        + " given a value by " + rule.origin() + "."));
                 return block.withValue(key.path(), key.toHocon(value, rule.origin()));
             }
         }
         throw new IllegalStateException("Unhandled action: " + rule.rule().action());
     }
 
-    private static String originOf(Config raw, ConfigKey<?> key) {
-        return raw.getValue(key.path()).origin().description();
-    }
-
-    private static String replaced(Config raw, ConfigKey<?> key, ConfigValue forced) {
+    private static String replaced(
+            String origin, ConfigKey<?> key, ConfigValue set, ConfigValue forced) {
         if (key.secret()) {
-            return " is set (" + originOf(raw, key) + ") and is replaced";
+            return " is set (" + origin + ") and is replaced";
         }
-        return " = " + renderValue(key, raw.getValue(key.path())) + " (" + originOf(raw, key)
-                + ") is replaced with " + renderValue(key, forced);
+        return " = " + renderValue(key, set) + " (" + origin + ") is replaced with "
+                + renderValue(key, forced);
     }
 
     private static String renderValue(ConfigKey<?> key, ConfigValue value) {
