@@ -108,10 +108,15 @@ public record LlmConfig(
                     "llm." + name + ".timeout must be positive, was " + timeout);
         }
         // Providers disagree on the upper bound, so this only rejects values no provider
-        // accepts rather than pretending to know each provider's ceiling.
-        if (temperature.isPresent() && (temperature.get() < 0.0 || temperature.get() > 2.0)) {
-            throw new ConfigValidationException("llm." + name
-                    + ".temperature must be between 0.0 and 2.0, was " + temperature.get());
+        // accepts rather than pretending to know each provider's ceiling. Double.isNaN is
+        // checked explicitly because NaN compares false to both bounds (and KeyPolicy can
+        // inject a Java Double directly without passing through HOCON text parsing).
+        if (temperature.isPresent()) {
+            double value = temperature.get();
+            if (Double.isNaN(value) || value < 0.0 || value > 2.0) {
+                throw new ConfigValidationException("llm." + name
+                        + ".temperature must be between 0.0 and 2.0, was " + value);
+            }
         }
     }
 
@@ -304,6 +309,29 @@ public record LlmConfig(
             }
         }
         return kept;
+    }
+
+    /**
+     * Parses a block holding only a {@code memory} entry, with the same schema checks as
+     * {@link #fromBlock(String, Config)}.
+     *
+     * @param name the configuration name, for error messages
+     * @param memoryOnly a config containing only the {@code memory} entry
+     * @return the parsed memory configuration
+     * @throws ConfigValidationException if the block is malformed, incomplete, or carries
+     *     unknown keys
+     */
+    static MemoryConfig parseMemory(String name, Config memoryOnly) {
+        BlockReader reader = new BlockReader(memoryOnly);
+        try {
+            Optional<MemoryConfig> memory = readMemory(name, reader);
+            reader.requireNoUnknownKeys(name);
+            reader.rethrowFirstMissing();
+            return memory.orElseThrow();
+        } catch (ConfigException e) {
+            throw new ConfigValidationException(
+                    "llm." + name + ".memory is not valid: " + e.getMessage(), e);
+        }
     }
 
     private static Optional<MemoryConfig> readMemory(String name, BlockReader block) {

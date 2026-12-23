@@ -22,7 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 
 /**
  * A configuration key that a {@link KeyPolicy} rule may act on, with the Java type of its
@@ -46,8 +46,8 @@ public final class ConfigKey<V> {
      * {@code timeout}. A rule value is written to HOCON as a duration in nanoseconds, because
      * the {@code java.time} text {@code PT30S} is not a HOCON duration.
      */
-    public static final ConfigKey<Duration> TIMEOUT = new ConfigKey<>("timeout",
-            Duration.class, false, value -> ConfigValueFactory.fromAnyRef(value.toNanos() + "ns"));
+    public static final ConfigKey<Duration> TIMEOUT =
+            new ConfigKey<>("timeout", Duration.class, false, ConfigKey::durationValue);
 
     /** {@code log-requests}. */
     public static final ConfigKey<Boolean> LOG_REQUESTS =
@@ -65,7 +65,10 @@ public final class ConfigKey<V> {
     public static final ConfigKey<Boolean> MODERATION_ENABLED = new ConfigKey<>(
             "moderation.enabled", Boolean.class, false, ConfigValueFactory::fromAnyRef);
 
-    /** {@code base-url}. */
+    /**
+     * {@code base-url}. Any user-info part (such as {@code user:password@}) is hidden from
+     * log lines, as in {@link LlmConfig#toString()}.
+     */
     public static final ConfigKey<String> BASE_URL =
             new ConfigKey<>("base-url", String.class, false, ConfigValueFactory::fromAnyRef);
 
@@ -86,10 +89,10 @@ public final class ConfigKey<V> {
     private final String path;
     private final Class<V> type;
     private final boolean secret;
-    private final Function<V, ConfigValue> toHocon;
+    private final BiFunction<V, String, ConfigValue> toHocon;
 
     private ConfigKey(String path, Class<V> type, boolean secret,
-            Function<V, ConfigValue> toHocon) {
+            BiFunction<V, String, ConfigValue> toHocon) {
         this.path = path;
         this.type = type;
         this.secret = secret;
@@ -140,11 +143,21 @@ public final class ConfigKey<V> {
      * @return the HOCON value
      */
     ConfigValue toHocon(V value, String origin) {
-        return toHocon.apply(Objects.requireNonNull(value, "value")).withOrigin(
-                ConfigValueFactory.fromAnyRef("", origin).origin());
+        return toHocon.apply(Objects.requireNonNull(value, "value"), origin);
     }
 
-    private static ConfigValue memoryBlock(MemoryConfig memory) {
+    private static ConfigValue durationValue(Duration value, String origin) {
+        try {
+            return ConfigValueFactory.fromAnyRef(value.toNanos() + "ns", origin);
+        } catch (ArithmeticException overflow) {
+            // Typesafe Config's getDuration() returns Duration.ofNanos(long), so a duration
+            // that overflows long nanoseconds cannot be represented as a HOCON duration.
+            throw new ConfigValidationException("timeout is out of range (" + origin + "): "
+                    + value, overflow);
+        }
+    }
+
+    private static ConfigValue memoryBlock(MemoryConfig memory, String origin) {
         Map<String, Object> block = new LinkedHashMap<>();
         if (memory instanceof MemoryConfig.MessageWindow window) {
             block.put("type", "message-window");
@@ -158,7 +171,7 @@ public final class ConfigKey<V> {
             throw new IllegalStateException(
                     "Unhandled memory variant: " + memory.getClass().getName());
         }
-        return ConfigValueFactory.fromMap(block);
+        return ConfigValueFactory.fromMap(block, origin);
     }
 
     /**

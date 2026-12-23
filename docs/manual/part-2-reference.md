@@ -29,7 +29,7 @@ wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come bac
 | Term | Meaning |
 |---|---|
 | **Name** | A key under `llm` in the configuration — `SL`, `CR`, `summariser-eu`. You invent it, your code asks for it, and it is the registry's only key. Two names may use the same provider and the same model, differing only in parameters. |
-| **Bundle** | Everything built from one name: a `ChatModel`, and optionally a `StreamingChatModel`, a `ModerationModel` and a `ChatMemoryProvider`. It also carries that block's `custom-properties`, as text and — if you registered a handler — as an object of yours. Immutable. |
+| **Bundle** | Everything built from one name: a `ChatModel`, and optionally a `StreamingChatModel`, a `ModerationModel` and a `ChatMemoryProvider`. It also carries that block's `custom-properties`, as text and — if you registered a handler — as an object of yours, and what any [key rules](#key-rules) changed (`policyEffects()`). Immutable. |
 | **Snapshot** | The complete map of name to bundle at one instant. There is exactly one live snapshot, and a reload replaces it wholesale. |
 | **Layer** | One piece of configuration text, given as a `ConfigSource`. Usually a file, but it can be a row in a database or anything else that produces text. Layers merge into one snapshot; they do not each produce their own. |
 | **Notifier** | What tells the registry that a layer changed, as a `ChangeNotifier`. Files get one built in; a layer nothing can watch has none, and the application calls `reload()` instead. |
@@ -469,7 +469,7 @@ var registry = LlmRegistry.builder()
 | `chatModelListeners(...)` | Gives each configuration's chat model and streaming chat model their `ChatModelListener`s: see *[Listeners on the models](#listeners-on-the-models)*. Optional. |
 | `moderationModelListeners(...)` | The same for the moderation model, which takes a `ModerationModelListener`. Optional. |
 | `keyPolicy(KeyPolicy)` | Rules, in code, on what the files may set: see *[Key rules](#key-rules)*. Optional; the default is `KeyPolicy.none()`. |
-| `build()` | Parses, validates and builds everything, then starts the notifier if there is one. Throws `ConfigValidationException` if no layer was given, two layers share an id, any block is invalid, a block carries a key the schema does not know, a configuration is set to `null`, a listener function fails, a provider does not attach the listeners, or `watch(true)` was set and no layer is a file. A configuration that defines no names is **not** an error; `ConfigAccessException` if a layer cannot be read; `UncheckedIOException` if a directory cannot be watched. |
+| `build()` | Parses, validates and builds everything, then starts the notifier if there is one. Throws `ConfigValidationException` if no layer was given, two layers share an id, any block is invalid, a block carries a key the schema does not know or violates a `reject` key rule, a configuration is set to `null`, a listener function fails, a provider does not attach the listeners, or `watch(true)` was set and no layer is a file. A configuration that defines no names is **not** an error; `ConfigAccessException` if a layer cannot be read; `UncheckedIOException` if a directory cannot be watched. |
 
 `build()` is all-or-nothing: one bad block means no registry, not a registry missing one name.
 
@@ -477,7 +477,7 @@ var registry = LlmRegistry.builder()
 
 | Method | Returns |
 |---|---|
-| `get(String name)` | The current bundle. Throws `UnknownConfigurationException` if the name is not configured *now*. The bundle carries the models, and also `customPropertiesText()` and — when a handler was registered — `customProperties()`. |
+| `get(String name)` | The current bundle. Throws `UnknownConfigurationException` if the name is not configured *now*. The bundle carries the models, `policyEffects()`, and also `customPropertiesText()` and — when a handler was registered — `customProperties()`. |
 | `snapshot()` | The current generation, held still, as an `LlmSnapshot`. Every lookup on it belongs to that one generation. |
 | `names()` | The configured names, sorted. |
 | `sources()` | The layers the registry was built from, lowest precedence first, unmodifiable. The list never changes: a reload re-reads the same layers. |
@@ -588,8 +588,8 @@ What is guaranteed:
   every block or has the same scope, is refused with an `IllegalArgumentException` when it is
   added.
 - **A rule changes what the file says, not what the library accepts.** A forced or default value
-  goes through the same validation as a written one: `force(3.0)` on `TEMPERATURE` fails with
-  `temperature must be between 0.0 and 2.0`.
+  goes through the same validation as a written one, and the error names the rule: `force(3.0)`
+  on `TEMPERATURE` fails with `temperature must be between 0.0 and 2.0`, naming the rule.
 - **A forced `memory` replaces the whole block.** It does not merge with the file's block.
 - **The rules are fixed at `build()`.** Every reload and every [`store()`](#storing-a-layer-back)
   is checked against the same policy. A text that a `reject` rule forbids is refused like any
@@ -598,10 +598,12 @@ What is guaranteed:
   each key, with the key and `IGNORED`, `FORCED` or `DEFAULTED`. An effect has no value. A
   reload that changes only an effect rebuilds the bundle and reports its name as updated.
 - **The values of `api-key` and `memory` are never printed** in a log line or in an error the
-  rules write.
+  rules write, and user-info in `base-url` (such as `user:password@`) is hidden as in
+  `LlmConfig.toString()`.
 
-The log lines are written when a bundle is built, and only once the whole snapshot is built. A
-bundle carried over unchanged by a reload logs nothing again.
+The log lines are written when a bundle is built, and only once the whole snapshot is published
+(and, for a `store()`, committed). A bundle carried over unchanged by a reload logs nothing
+again.
 
 ### Configuration that is not a file
 
@@ -1043,8 +1045,10 @@ calls [`reload()`](#asking-for-a-reload), and as the first half of a
 [`store()`](#storing-a-layer-back). Whichever started it, it then:
 
 1. re-parses every layer, merges, resolves once;
-2. parses each named block into an `LlmConfig`, rejecting any key the schema does not know;
-3. compares each against the live one **by record equality**, and rebuilds only what differs;
+2. applies any [key rules](#key-rules) to each raw block before adding the library's defaults,
+   then parses it into an `LlmConfig`, rejecting any key the schema does not know;
+3. compares each against the live one **by record equality** on the parsed configuration and on
+   `policyEffects()`, and rebuilds only what differs;
 4. builds each changed bundle in a staging area — the provider's models, and your
    [custom-properties handler](#values-of-your-own) if you registered one;
 5. assembles a complete new snapshot;

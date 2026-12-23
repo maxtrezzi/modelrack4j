@@ -59,7 +59,8 @@ class LlmConfigTest {
     }
 
     @ParameterizedTest
-    @ValueSource(doubles = {-0.1, 2.1})
+    @ValueSource(doubles = {-0.1, 2.1, Double.NaN, Double.POSITIVE_INFINITY,
+            Double.NEGATIVE_INFINITY})
     @DisplayName("a temperature no provider accepts is rejected")
     void temperatureOutOfRangeIsRejected(double temperature) {
         assertThatThrownBy(() -> config().withTemperature(temperature).build())

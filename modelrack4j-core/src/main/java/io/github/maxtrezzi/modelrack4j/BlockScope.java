@@ -131,7 +131,8 @@ public final class BlockScope {
             regex.append(Pattern.quote(glob.substring(start, star))).append(".*");
             start = star + 1;
         }
-        return Pattern.compile(regex.append(Pattern.quote(glob.substring(start))).toString());
+        return Pattern.compile(regex.append(Pattern.quote(glob.substring(start))).toString(),
+                Pattern.DOTALL);
     }
 
     private static String nonBlank(String value, String what) {

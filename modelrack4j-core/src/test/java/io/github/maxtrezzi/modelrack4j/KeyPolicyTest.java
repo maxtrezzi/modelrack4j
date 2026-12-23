@@ -21,14 +21,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 import com.typesafe.config.ConfigParseOptions;
+import dev.langchain4j.model.chat.ChatModel;
+import io.github.maxtrezzi.modelrack4j.KeyPolicy.Level;
 import io.github.maxtrezzi.modelrack4j.PolicyEffect.Effect;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -49,7 +54,12 @@ class KeyPolicyTest {
     }
 
     private static String block(String name, String model, String extra) {
-        return "llm." + name + " { provider = fake-local, api-key = \"secret-value-42\","
+        return blockForProvider(name, "fake-local", model, extra);
+    }
+
+    private static String blockForProvider(
+            String name, String provider, String model, String extra) {
+        return "llm." + name + " { provider = " + provider + ", api-key = \"secret-value-42\","
                 + " model-name = \"" + model + "\"" + (extra.isEmpty() ? "" : ", " + extra)
                 + " }\n";
     }
@@ -143,14 +153,16 @@ class KeyPolicyTest {
         }
 
         @Test
-        @DisplayName("a reload that violates it is refused, and the previous snapshot stays live")
+        @DisplayName("a reload that violates it is refused, notifies failure listeners, and keeps the previous snapshot live")
         void aReloadThatViolatesItIsRefused() throws IOException {
             Path f = file(block("SL", "m", ""));
+            AtomicReference<ReloadFailure> reported = new AtomicReference<>();
             try (LlmRegistry<Void> registry = LlmRegistry.builder()
                     .configFiles(List.of(f))
                     .keyPolicy(KeyPolicy.builder()
                             .forAll(ConfigKey.TEMPERATURE, KeyRule.reject()).build())
                     .build()) {
+                registry.onReloadFailure(reported::set);
                 LlmBundle<Void> before = registry.get("SL");
                 Files.writeString(f, block("SL", "m", "temperature = 0.7"),
                         StandardCharsets.UTF_8);
@@ -158,13 +170,18 @@ class KeyPolicyTest {
                         .isInstanceOf(ConfigValidationException.class)
                         .hasMessageContaining("key rule #1");
                 assertThat(registry.get("SL")).isSameAs(before);
+                assertThat(reported.get()).isNotNull();
+                assertThat(reported.get().cause())
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining("key rule #1");
             }
         }
 
         @Test
-        @DisplayName("a store of a text that violates it is refused")
+        @DisplayName("a store and storeIfUnchanged of a text that violates it are refused")
         void aStoreThatViolatesItIsRefused() throws IOException {
-            Path f = file(block("SL", "m", ""));
+            String initial = block("SL", "m", "");
+            Path f = file(initial);
             WritableConfigSource own = ConfigSource.ofWritableFile(f);
             try (LlmRegistry<Void> registry = LlmRegistry.builder()
                     .sources(List.of(own))
@@ -175,8 +192,28 @@ class KeyPolicyTest {
                         block("SL", "m", "temperature = 0.7")))
                         .isInstanceOf(ConfigValidationException.class)
                         .hasMessageContaining("key rule #1");
+                assertThatThrownBy(() -> registry.storeIfUnchanged(own, initial,
+                        block("SL", "m", "temperature = 0.7")))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining("key rule #1");
                 assertThat(Files.readString(f)).doesNotContain("temperature");
             }
+        }
+
+        @Test
+        @DisplayName("memory and moderation.enabled can also be rejected")
+        void memoryAndModerationCanBeRejected() {
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.MEMORY, KeyRule.reject()).build(),
+                    block("SL", "m", "memory { type = message-window, max-messages = 5 }")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("llm.SL.memory is set")
+                    .hasMessageNotContaining("max-messages");
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.MODERATION_ENABLED, KeyRule.reject()).build(),
+                    block("SL", "m", "moderation { enabled = true }")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("llm.SL.moderation.enabled is set");
         }
     }
 
@@ -190,14 +227,25 @@ class KeyPolicyTest {
             try (LlmRegistry<Void> registry = registry(KeyPolicy.builder()
                     .forBlock("SL", ConfigKey.TEMPERATURE, KeyRule.ignore())
                     .forAll(ConfigKey.TIMEOUT, KeyRule.ignore())
-                    .build(), block("SL", "m", "temperature = 0.7, timeout = 5s"))) {
+                    .forAll(ConfigKey.MEMORY, KeyRule.ignore())
+                    .forAll(ConfigKey.MODERATION_ENABLED, KeyRule.ignore())
+                    .build(),
+                    block("SL", "m", "temperature = 0.7, timeout = 5s,"
+                            + " memory { type = message-window, max-messages = 4 },"
+                            + " moderation { enabled = true }"))) {
                 LlmBundle<Void> bundle = registry.get("SL");
                 assertThat(bundle.config().temperature()).isEmpty();
                 // The library's own default applies once the file's value is gone.
                 assertThat(bundle.config().timeout()).isEqualTo(Duration.ofSeconds(60));
+                assertThat(bundle.config().memory()).isEmpty();
+                assertThat(bundle.config().moderationEnabled()).isFalse();
+                assertThat(bundle.moderationModel()).isEmpty();
+                assertThat(bundle.chatMemoryProvider()).isEmpty();
                 assertThat(bundle.policyEffects()).containsExactly(
                         effect(ConfigKey.TEMPERATURE, Effect.IGNORED),
-                        effect(ConfigKey.TIMEOUT, Effect.IGNORED));
+                        effect(ConfigKey.TIMEOUT, Effect.IGNORED),
+                        effect(ConfigKey.MEMORY, Effect.IGNORED),
+                        effect(ConfigKey.MODERATION_ENABLED, Effect.IGNORED));
             }
         }
 
@@ -212,26 +260,37 @@ class KeyPolicyTest {
         }
 
         @Test
-        @DisplayName("a reload that changes only an effect rebuilds the bundle and reports it")
+        @DisplayName("a reload or store that changes only an effect rebuilds the bundle in both directions")
         void aReloadThatChangesOnlyAnEffectRebuilds() throws IOException {
             Path f = file(block("SL", "m", "temperature = 0.7"));
+            WritableConfigSource own = ConfigSource.ofWritableFile(f);
             try (LlmRegistry<Void> registry = LlmRegistry.builder()
-                    .configFiles(List.of(f))
+                    .sources(List.of(own))
                     .keyPolicy(KeyPolicy.builder()
                             .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore()).build())
                     .build()) {
-                LlmBundle<Void> before = registry.get("SL");
-                assertThat(before.policyEffects()).hasSize(1);
+                LlmBundle<Void> first = registry.get("SL");
+                assertThat(first.policyEffects()).hasSize(1);
 
-                // The parsed configuration is the same either way: no temperature.
+                // Removing the ignored key: config is unchanged, effects go [IGNORED] -> [].
                 Files.writeString(f, block("SL", "m", ""), StandardCharsets.UTF_8);
-                Optional<ReloadChange> change = registry.reload();
+                Optional<ReloadChange> removedEffect = registry.reload();
 
-                assertThat(change).hasValueSatisfying(
+                assertThat(removedEffect).hasValueSatisfying(
                         c -> assertThat(c.updated()).containsExactly("SL"));
-                assertThat(registry.get("SL")).isNotSameAs(before);
-                assertThat(registry.get("SL").config()).isEqualTo(before.config());
-                assertThat(registry.get("SL").policyEffects()).isEmpty();
+                LlmBundle<Void> second = registry.get("SL");
+                assertThat(second).isNotSameAs(first);
+                assertThat(second.config()).isEqualTo(first.config());
+                assertThat(second.policyEffects()).isEmpty();
+
+                // Reverse direction via store(): effects go [] -> [IGNORED].
+                Optional<ReloadChange> addedEffect =
+                        registry.store(own, block("SL", "m", "temperature = 0.4"));
+                assertThat(addedEffect).hasValueSatisfying(
+                        c -> assertThat(c.updated()).containsExactly("SL"));
+                assertThat(registry.get("SL")).isNotSameAs(second);
+                assertThat(registry.get("SL").policyEffects())
+                        .containsExactly(effect(ConfigKey.TEMPERATURE, Effect.IGNORED));
             }
         }
 
@@ -251,6 +310,17 @@ class KeyPolicyTest {
                 assertThat(registry.get("SL")).isSameAs(before);
             }
         }
+
+        @Test
+        @DisplayName("ignoring a mandatory key names the ignore rule in the provider failure")
+        void ignoringAMandatoryKeyNamesTheRule() {
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.API_KEY, KeyRule.ignore()).build(),
+                    blockForProvider("SL", "fake-fixed-address", "m", "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("has no api-key")
+                    .hasMessageContaining("removed by key rule #1");
+        }
     }
 
     @Nested
@@ -263,28 +333,120 @@ class KeyPolicyTest {
             try (LlmRegistry<Void> registry = registry(KeyPolicy.builder()
                     .forAll(ConfigKey.TEMPERATURE, KeyRule.force(0.2))
                     .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(false))
+                    .forAll(ConfigKey.LOG_RESPONSES, KeyRule.force(true))
+                    .forAll(ConfigKey.STREAMING, KeyRule.force(true))
+                    .forAll(ConfigKey.BASE_URL, KeyRule.force("http://localhost:11434"))
+                    .forAll(ConfigKey.API_KEY, KeyRule.force("forced-secret-key"))
                     .build(),
                     block("SL", "m", "temperature = 0.7, log-requests = true"),
-                    block("SH", "m", ""))) {
+                    "llm.SH { provider = fake-local, model-name = \"m\" }\n")) {
                 for (String name : List.of("SL", "SH")) {
                     LlmBundle<Void> bundle = registry.get(name);
                     assertThat(bundle.config().temperature()).contains(0.2);
                     assertThat(bundle.config().logRequests()).isFalse();
+                    assertThat(bundle.config().logResponses()).isTrue();
+                    assertThat(bundle.config().streaming()).isTrue();
+                    assertThat(bundle.streamingChatModel()).isPresent();
+                    assertThat(bundle.config().baseUrl()).contains("http://localhost:11434");
+                    assertThat(bundle.config().apiKey()).contains("forced-secret-key");
                     assertThat(bundle.policyEffects()).containsExactly(
                             effect(ConfigKey.TEMPERATURE, Effect.FORCED),
-                            effect(ConfigKey.LOG_REQUESTS, Effect.FORCED));
+                            effect(ConfigKey.LOG_REQUESTS, Effect.FORCED),
+                            effect(ConfigKey.LOG_RESPONSES, Effect.FORCED),
+                            effect(ConfigKey.STREAMING, Effect.FORCED),
+                            effect(ConfigKey.BASE_URL, Effect.FORCED),
+                            effect(ConfigKey.API_KEY, Effect.FORCED));
                 }
             }
         }
 
         @Test
-        @DisplayName("a forced value goes through the same validation as a written one")
+        @DisplayName("a forced value goes through the same validation as a written one and names the rule")
         void aForcedValueIsValidated() {
             assertThatThrownBy(() -> registry(KeyPolicy.builder()
                     .forAll(ConfigKey.TEMPERATURE, KeyRule.force(3.0)).build(),
                     block("SL", "m", "")))
                     .isInstanceOf(ConfigValidationException.class)
-                    .hasMessageContaining("temperature must be between 0.0 and 2.0");
+                    .hasMessageContaining("temperature must be between 0.0 and 2.0")
+                    .hasMessageContaining("set by key rule #1");
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.TEMPERATURE, KeyRule.force(Double.NaN)).build(),
+                    block("SL", "m", "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("temperature must be between 0.0 and 2.0")
+                    .hasMessageContaining("set by key rule #1");
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.TIMEOUT, KeyRule.force(Duration.ZERO)).build(),
+                    block("SL", "m", "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("timeout must be positive")
+                    .hasMessageContaining("set by key rule #1");
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.TIMEOUT, KeyRule.force(Duration.ofSeconds(-5))).build(),
+                    block("SL", "m", "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("timeout")
+                    .hasMessageContaining("key rule #1");
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.TIMEOUT, KeyRule.force(Duration.ofDays(365_000))).build(),
+                    block("SL", "m", "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("timeout is out of range")
+                    .hasMessageContaining("key rule #1");
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.BASE_URL, KeyRule.force("   ")).build(),
+                    block("SL", "m", "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("base-url is present but blank")
+                    .hasMessageContaining("set by key rule #1");
+        }
+
+        @Test
+        @DisplayName("a provider capability rejection caused by a rule names that rule, and unrelated failures do not")
+        void providerValidationNamesOnlyTheOffendingRule() {
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.MODERATION_ENABLED, KeyRule.force(true)).build(),
+                    blockForProvider("SL", "fake-absent", "m", "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("ships no moderation model")
+                    .hasMessageContaining("set by key rule #1");
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.MEMORY,
+                            KeyRule.defaultTo(new MemoryConfig.TokenWindow(500, false)))
+                    .build(),
+                    blockForProvider("SL", "fake-absent", "m", "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("ships no token count estimator")
+                    .hasMessageContaining("set by key rule #1");
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.BASE_URL, KeyRule.force("http://localhost:11434")).build(),
+                    blockForProvider("SL", "fake-fixed-address", "m", "")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("does not use one")
+                    .hasMessageContaining("set by key rule #1");
+
+            // Unrelated file error under a valid rule must not blame the rule.
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(false)).build(),
+                    block("SL", "m", "temperature = 3.0")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("temperature must be between 0.0 and 2.0")
+                    .hasMessageNotContaining("key rule #1");
+
+            // A block named after a key, or an unknown key containing a key name as a
+            // substring, must not cause false attribution on another key's error.
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.TEMPERATURE, KeyRule.force(0.5)).build(),
+                    block("temperature", "m", "timeout = 0s")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("timeout must be positive")
+                    .hasMessageNotContaining("key rule #1");
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.TEMPERATURE, KeyRule.force(0.5)).build(),
+                    block("SL", "m", "my-temperature = 0.5")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("my-temperature")
+                    .hasMessageNotContaining("key rule #1");
         }
 
         @Test
@@ -301,13 +463,18 @@ class KeyPolicyTest {
         }
 
         @Test
-        @DisplayName("moderation.enabled can be forced off")
-        void moderationCanBeForcedOff() throws IOException {
+        @DisplayName("moderation.enabled can be forced off or on")
+        void moderationCanBeForcedOffOrOn() throws IOException {
             try (LlmRegistry<Void> registry = registry(KeyPolicy.builder()
-                    .forAll(ConfigKey.MODERATION_ENABLED, KeyRule.force(false)).build(),
-                    block("SL", "m", "moderation { enabled = true }"))) {
-                assertThat(registry.get("SL").config().moderationEnabled()).isFalse();
-                assertThat(registry.get("SL").moderationModel()).isEmpty();
+                    .forBlock("OFF", ConfigKey.MODERATION_ENABLED, KeyRule.force(false))
+                    .forBlock("ON", ConfigKey.MODERATION_ENABLED, KeyRule.force(true))
+                    .build(),
+                    block("OFF", "m", "moderation { enabled = true }"),
+                    block("ON", "m", ""))) {
+                assertThat(registry.get("OFF").config().moderationEnabled()).isFalse();
+                assertThat(registry.get("OFF").moderationModel()).isEmpty();
+                assertThat(registry.get("ON").config().moderationEnabled()).isTrue();
+                assertThat(registry.get("ON").moderationModel()).isPresent();
             }
         }
     }
@@ -323,14 +490,20 @@ class KeyPolicyTest {
                     .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofMillis(1500)))
                     .forAll(ConfigKey.MEMORY, KeyRule.defaultTo(
                             new MemoryConfig.TokenWindow(800, false)))
-                    .build(), block("SL", "m", ""))) {
+                    .forAll(ConfigKey.MODERATION_ENABLED, KeyRule.defaultTo(true))
+                    .forAll(ConfigKey.API_KEY, KeyRule.defaultTo("default-secret"))
+                    .build(), "llm.SL { provider = fake-local, model-name = \"m\" }\n")) {
                 LlmBundle<Void> bundle = registry.get("SL");
                 assertThat(bundle.config().timeout()).isEqualTo(Duration.ofMillis(1500));
                 assertThat(bundle.config().memory())
                         .contains(new MemoryConfig.TokenWindow(800, false));
+                assertThat(bundle.config().moderationEnabled()).isTrue();
+                assertThat(bundle.config().apiKey()).contains("default-secret");
                 assertThat(bundle.policyEffects()).containsExactly(
                         effect(ConfigKey.TIMEOUT, Effect.DEFAULTED),
-                        effect(ConfigKey.MEMORY, Effect.DEFAULTED));
+                        effect(ConfigKey.MEMORY, Effect.DEFAULTED),
+                        effect(ConfigKey.MODERATION_ENABLED, Effect.DEFAULTED),
+                        effect(ConfigKey.API_KEY, Effect.DEFAULTED));
             }
         }
 
@@ -346,14 +519,93 @@ class KeyPolicyTest {
         }
 
         @Test
-        @DisplayName("the library's own default is not 'set by the file'")
-        void theLibraryDefaultIsNotSetByTheFile() throws IOException {
-            // timeout = 60s comes from the library's defaults, merged after the rules run.
+        @DisplayName("the library's own defaults do not count as 'set by the file'")
+        void theLibraryDefaultsAreNotSetByTheFile() throws IOException {
+            // timeout, streaming, log-requests and log-responses all have library defaults,
+            // merged after the rules run, so reject accepts and defaultTo overrides them.
             try (LlmRegistry<Void> registry = registry(KeyPolicy.builder()
-                    .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofSeconds(30))).build(),
-                    block("SL", "m", ""))) {
+                    .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofSeconds(30)))
+                    .forAll(ConfigKey.STREAMING, KeyRule.reject())
+                    .forAll(ConfigKey.LOG_REQUESTS, KeyRule.reject())
+                    .forAll(ConfigKey.LOG_RESPONSES, KeyRule.defaultTo(true))
+                    .build(), block("SL", "m", ""))) {
                 assertThat(registry.get("SL").config().timeout())
                         .isEqualTo(Duration.ofSeconds(30));
+                assertThat(registry.get("SL").config().logResponses()).isTrue();
+            }
+        }
+    }
+
+    @Nested
+    @DisplayName("layering and malformed paths")
+    class LayeringAndMalformed {
+
+        @Test
+        @DisplayName("a key cleared with = null in a higher layer is not set by the file")
+        void clearedKeyInHigherLayerCountsAsUnset() throws IOException {
+            Path base = file(block("SL", "m", "temperature = 0.7, timeout = 10s"));
+            Path override = file("llm.SL { temperature = null, timeout = null }\n");
+
+            try (LlmRegistry<Void> rejected = LlmRegistry.builder()
+                    .configFiles(List.of(base, override))
+                    .keyPolicy(KeyPolicy.builder()
+                            .forAll(ConfigKey.TEMPERATURE, KeyRule.reject())
+                            .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofSeconds(25)))
+                            .build())
+                    .build()) {
+                assertThat(rejected.get("SL").config().temperature()).isEmpty();
+                assertThat(rejected.get("SL").config().timeout())
+                        .isEqualTo(Duration.ofSeconds(25));
+                assertThat(rejected.get("SL").policyEffects())
+                        .containsExactly(effect(ConfigKey.TIMEOUT, Effect.DEFAULTED));
+            }
+
+            // Under ignore(), a cleared key records no effect and does not shadow defaults.
+            try (LlmRegistry<Void> ignored = LlmRegistry.builder()
+                    .configFiles(List.of(base, override))
+                    .keyPolicy(KeyPolicy.builder()
+                            .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore())
+                            .forAll(ConfigKey.TIMEOUT, KeyRule.ignore())
+                            .build())
+                    .build()) {
+                assertThat(ignored.get("SL").config().temperature()).isEmpty();
+                assertThat(ignored.get("SL").config().timeout())
+                        .isEqualTo(Duration.ofSeconds(60));
+                assertThat(ignored.get("SL").policyEffects()).isEmpty();
+            }
+        }
+
+        @Test
+        @DisplayName("a non-object parent for moderation.enabled fails naming the rule")
+        void malformedModerationParentNamesTheRule() {
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.MODERATION_ENABLED, KeyRule.reject()).build(),
+                    block("SL", "m", "moderation = true")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("llm.SL.moderation must be a block")
+                    .hasMessageContaining("llm.SL.moderation.enabled cannot be checked by")
+                    .hasMessageContaining("key rule #1");
+            assertThatThrownBy(() -> registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.MODERATION_ENABLED, KeyRule.force(true)).build(),
+                    block("SL", "m", "moderation = true")))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("llm.SL.moderation must be a block")
+                    .hasMessageContaining("key rule #1");
+        }
+
+        @Test
+        @DisplayName("moderation = null allows ignore, force and defaultTo on moderation.enabled")
+        void nullModerationParentWorksWithRules() throws IOException {
+            try (LlmRegistry<Void> forced = registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.MODERATION_ENABLED, KeyRule.force(true)).build(),
+                    block("SL", "m", "moderation = null"))) {
+                assertThat(forced.get("SL").config().moderationEnabled()).isTrue();
+            }
+            try (LlmRegistry<Void> ignored = registry(KeyPolicy.builder()
+                    .forAll(ConfigKey.MODERATION_ENABLED, KeyRule.ignore()).build(),
+                    block("SL", "m", "moderation = null"))) {
+                assertThat(ignored.get("SL").config().moderationEnabled()).isFalse();
+                assertThat(ignored.get("SL").policyEffects()).isEmpty();
             }
         }
     }
@@ -392,7 +644,7 @@ class KeyPolicyTest {
                     .isInstanceOf(IllegalArgumentException.class);
             // Another key, or another provider, is reachable.
             KeyPolicy.builder()
-                    .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore())
+                    .rule(BlockScope.allBlocks(), ConfigKey.TEMPERATURE, KeyRule.ignore())
                     .forBlock("SL", ConfigKey.TIMEOUT, KeyRule.reject())
                     .forProvider("openai", ConfigKey.TIMEOUT, KeyRule.ignore())
                     .forProvider("mistral", ConfigKey.TIMEOUT, KeyRule.ignore())
@@ -400,7 +652,7 @@ class KeyPolicyTest {
         }
 
         @Test
-        @DisplayName("a glob matches only with *, and other characters stand for themselves")
+        @DisplayName("a glob matches only with *, including newlines, and other characters stand for themselves")
         void theGlobIsLiteralExceptForStar() throws IOException {
             KeyPolicy policy = KeyPolicy.builder()
                     .forModel("gpt-6.1*", ConfigKey.TEMPERATURE, KeyRule.reject())
@@ -413,6 +665,23 @@ class KeyPolicyTest {
             assertThatThrownBy(() -> registry(policy,
                     block("SL", "gpt-6.1-terra", "temperature = 0.7")))
                     .isInstanceOf(ConfigValidationException.class);
+            // '*' matches any character, including line terminators (Pattern.DOTALL).
+            Config multilineModel = ConfigFactory.parseString(
+                    "provider = p, model-name = \"gpt-6.1\\nterra\", temperature = 0.7");
+            assertThatThrownBy(() -> policy.apply("SL", multilineModel))
+                    .isInstanceOf(ConfigValidationException.class);
+        }
+
+        @Test
+        @DisplayName("a raw-type value mismatch is rejected when the rule is declared")
+        @SuppressWarnings({"rawtypes", "unchecked"})
+        void rawTypeValueMismatchIsRejected() {
+            ConfigKey rawKey = ConfigKey.TIMEOUT;
+            KeyRule rawRule = KeyRule.force("not-a-duration");
+            assertThatThrownBy(() -> KeyPolicy.builder().forAll(rawKey, rawRule))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("timeout")
+                    .hasMessageContaining("Duration");
         }
     }
 
@@ -427,8 +696,10 @@ class KeyPolicyTest {
         }
 
         private List<String> warnings(KeyPolicy.Applied applied) {
-            return applied.messages().stream().filter(KeyPolicy.Message::warn)
-                    .map(KeyPolicy.Message::text).toList();
+            return applied.messages().stream()
+                    .filter(m -> m.level() == Level.WARN)
+                    .map(KeyPolicy.Message::text)
+                    .toList();
         }
 
         @Test
@@ -463,6 +734,39 @@ class KeyPolicyTest {
         }
 
         @Test
+        @DisplayName("memory comparison is semantic: omitted defaults, cleared nulls and coercions match, unknown keys warn")
+        void memoryComparisonIsSemantic() {
+            // TokenWindow omitting allow-remote-token-counting equals TokenWindow(..., false).
+            KeyPolicy tokenPolicy = KeyPolicy.builder()
+                    .forAll(ConfigKey.MEMORY,
+                            KeyRule.force(new MemoryConfig.TokenWindow(800, false)))
+                    .build();
+            assertThat(warnings(apply(tokenPolicy, "provider = p, model-name = m,"
+                    + " memory { type = token-window, max-tokens = 800 }"))).isEmpty();
+            assertThat(warnings(apply(tokenPolicy, "provider = p, model-name = m,"
+                    + " memory { type = token-window, max-tokens = 800,"
+                    + " allow-remote-token-counting = true }"))).hasSize(1);
+
+            // Cleared key from a lower layer and HOCON string-to-int coercion match the variant.
+            KeyPolicy msgPolicy = KeyPolicy.builder()
+                    .forAll(ConfigKey.MEMORY, KeyRule.force(new MemoryConfig.MessageWindow(5)))
+                    .build();
+            assertThat(warnings(apply(msgPolicy, "provider = p, model-name = m,"
+                    + " memory { type = message-window, max-messages = \"5\", max-tokens = null }")))
+                    .isEmpty();
+
+            // Unknown key, missing required field, or wrong type inside memory counts as different.
+            assertThat(warnings(apply(msgPolicy, "provider = p, model-name = m,"
+                    + " memory { type = message-window, max-messages = 5, extra = 1 }")))
+                    .hasSize(1);
+            assertThat(warnings(apply(msgPolicy, "provider = p, model-name = m,"
+                    + " memory { type = message-window }")))
+                    .hasSize(1);
+            assertThat(warnings(apply(msgPolicy, "provider = p, model-name = m, memory = bogus")))
+                    .hasSize(1);
+        }
+
+        @Test
         @DisplayName("each typed comparison notices a different value")
         void eachTypedComparisonNoticesADifference() {
             KeyPolicy policy = KeyPolicy.builder()
@@ -489,18 +793,38 @@ class KeyPolicyTest {
         }
 
         @Test
-        @DisplayName("a forced secret is reported without either value")
+        @DisplayName("a forced secret is reported without either value, and base-url hides user-info")
         void aForcedSecretIsNotPrinted() {
             KeyPolicy.Applied applied = apply(KeyPolicy.builder()
                     .forAll(ConfigKey.API_KEY, KeyRule.force("new-secret-1"))
                     .forAll(ConfigKey.MEMORY, KeyRule.force(new MemoryConfig.MessageWindow(9)))
+                    .forAll(ConfigKey.BASE_URL,
+                            KeyRule.force("https://prod:new-pass@proxy.internal/v1"))
                     .build(),
                     "provider = p, model-name = m, api-key = \"old-secret-2\","
+                    + " base-url = \"https://dev:old-pass@staging.internal/v1\","
                     + " memory { type = message-window, max-messages = 3 }");
-            assertThat(warnings(applied)).hasSize(2).allSatisfy(text -> assertThat(text)
+            List<String> lines = warnings(applied);
+            assertThat(lines).hasSize(3);
+            assertThat(lines.subList(0, 2)).allSatisfy(text -> assertThat(text)
                     .contains("is replaced by key rule")
                     .doesNotContain("secret-1").doesNotContain("secret-2")
                     .doesNotContain("max-messages").doesNotContain("9"));
+            assertThat(lines.get(2))
+                    .contains("https://***@staging.internal/v1")
+                    .contains("https://***@proxy.internal/v1")
+                    .doesNotContain("dev").doesNotContain("old-pass")
+                    .doesNotContain("prod").doesNotContain("new-pass");
+
+            // A malformed non-string base-url never prints its raw contents either.
+            KeyPolicy.Applied malformedUrl = apply(KeyPolicy.builder()
+                    .forAll(ConfigKey.BASE_URL, KeyRule.force("https://clean.example")).build(),
+                    "provider = p, model-name = m,"
+                    + " base-url = [\"https://user:s3cret@leak.example\"]");
+            assertThat(warnings(malformedUrl)).singleElement().asString()
+                    .contains("LIST")
+                    .contains("https://clean.example")
+                    .doesNotContain("s3cret").doesNotContain("user");
         }
 
         @Test
@@ -510,19 +834,51 @@ class KeyPolicyTest {
                     .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore())
                     .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofSeconds(9)))
                     .build(), "provider = p, model-name = m, temperature = 0.7");
-            assertThat(applied.messages()).extracting(KeyPolicy.Message::warn)
-                    .containsExactly(true, false);
+            assertThat(applied.messages()).extracting(KeyPolicy.Message::level)
+                    .containsExactly(Level.WARN, Level.DEBUG);
             assertThat(applied.messages().get(0).text()).contains("is ignored by key rule #1");
             assertThat(applied.messages().get(1).text()).contains("llm.SL.timeout is not set");
         }
 
         @Test
-        @DisplayName("a provider that is not text matches no provider scope")
-        void aProviderThatIsNotTextMatchesNothing() {
-            KeyPolicy.Applied applied = apply(KeyPolicy.builder()
+        @DisplayName("a provider or model-name that is missing or not text matches no scope, including modelName(\"*\")")
+        void missingOrNonTextIdentityMatchesNothing() {
+            KeyPolicy.Applied nonTextProvider = apply(KeyPolicy.builder()
                     .forProvider("p", ConfigKey.TEMPERATURE, KeyRule.ignore()).build(),
                     "provider = [p], model-name = m, temperature = 0.7");
-            assertThat(applied.effects()).isEmpty();
+            assertThat(nonTextProvider.effects()).isEmpty();
+
+            KeyPolicy starModel = KeyPolicy.builder()
+                    .forModel("*", ConfigKey.TEMPERATURE, KeyRule.reject()).build();
+            assertThat(apply(starModel, "provider = p, temperature = 0.7").effects()).isEmpty();
+            assertThat(apply(starModel, "provider = p, model-name = [m], temperature = 0.7")
+                    .effects()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("SnapshotLoader collects log lines only for built bundles, never for carried or failed snapshots")
+        void snapshotLoaderDefersAndSkipsCarriedLogs() throws IOException {
+            Path f = file(block("A", "m", "temperature = 0.7") + block("B", "m", ""));
+            SnapshotLoader<Void> loader = new SnapshotLoader<>(
+                    Layer.of(List.of(ConfigSource.ofFile(f))), null, null, null,
+                    KeyPolicy.builder()
+                            .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore())
+                            .forBlock("B", ConfigKey.TIMEOUT, KeyRule.reject())
+                            .build());
+            SnapshotLoader.Loaded<Void> first = loader.load(Map.of());
+            assertThat(first.toLog()).hasSize(2);
+            assertThat(warnings(first.toLog().get(0))).hasSize(1);
+
+            // Second load with nothing changed: every bundle is carried over, nothing to log.
+            SnapshotLoader.Loaded<Void> unchanged = loader.load(first.bundles());
+            assertThat(unchanged.toLog()).isEmpty();
+
+            // A failing later block throws before returning any log lines for A.
+            Files.writeString(f, block("A", "m", "temperature = 0.9")
+                    + block("B", "m", "timeout = 5s"), StandardCharsets.UTF_8);
+            assertThatThrownBy(() -> loader.load(first.bundles()))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("llm.B.timeout");
         }
     }
 
@@ -539,13 +895,65 @@ class KeyPolicyTest {
     }
 
     @Test
-    @DisplayName("two scopes made the same way are equal, with the same hash")
-    void scopesHaveValueEquality() {
+    @DisplayName("scopes, rules, policies and bundles enforce value semantics and null checks")
+    void valueSemanticsAndNullChecks() throws IOException {
         assertThat(BlockScope.provider("a")).isEqualTo(BlockScope.provider("a"))
                 .hasSameHashCodeAs(BlockScope.provider("a"))
                 .isNotEqualTo(BlockScope.blockName("a"))
                 .isNotEqualTo(BlockScope.provider("b"));
         assertThatThrownBy(() -> BlockScope.modelName(" "))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> BlockScope.provider(""))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> BlockScope.blockName(" "))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(KeyRule.reject().action()).isEqualTo(KeyRule.Action.REJECT);
+        assertThat(KeyRule.reject().value()).isEmpty();
+        assertThat(KeyRule.ignore().value()).isEmpty();
+        assertThat(KeyRule.force(0.5)).isEqualTo(KeyRule.force(0.5))
+                .hasSameHashCodeAs(KeyRule.force(0.5))
+                .isNotEqualTo(KeyRule.force(0.6))
+                .isNotEqualTo(KeyRule.defaultTo(0.5));
+        assertThatThrownBy(() -> KeyRule.force(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> KeyRule.defaultTo(null)).isInstanceOf(NullPointerException.class);
+
+        KeyPolicy first = KeyPolicy.builder()
+                .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore()).build();
+        KeyPolicy same = KeyPolicy.builder()
+                .forAll(ConfigKey.TEMPERATURE, KeyRule.ignore()).build();
+        KeyPolicy other = KeyPolicy.builder()
+                .forAll(ConfigKey.TEMPERATURE, KeyRule.reject()).build();
+        assertThat(first).isEqualTo(same).hasSameHashCodeAs(same).isNotEqualTo(other);
+
+        assertThatThrownBy(() -> new PolicyEffect(null, Effect.FORCED))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> new PolicyEffect(ConfigKey.TEMPERATURE, null))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> LlmRegistry.builder().keyPolicy(null))
+                .isInstanceOf(NullPointerException.class);
+
+        // LlmBundle keeps its 6-arg constructor, defensively copies policyEffects, and compares it.
+        try (LlmRegistry<Void> reg = registry(KeyPolicy.none(), block("SL", "m", ""))) {
+            LlmBundle<Void> built = reg.get("SL");
+            LlmConfig cfg = built.config();
+            ChatModel chat = built.chatModel();
+            LlmBundle<Void> sixArg = new LlmBundle<>(
+                    cfg, chat, Optional.empty(), Optional.empty(), Optional.empty(), null);
+            assertThat(sixArg.policyEffects()).isEmpty();
+            assertThat(sixArg).isEqualTo(built);
+
+            List<PolicyEffect> mutable = new ArrayList<>();
+            mutable.add(effect(ConfigKey.TEMPERATURE, Effect.IGNORED));
+            LlmBundle<Void> withEffect = new LlmBundle<>(
+                    cfg, chat, Optional.empty(), Optional.empty(), Optional.empty(), null, mutable);
+            mutable.clear();
+            assertThat(withEffect.policyEffects())
+                    .containsExactly(effect(ConfigKey.TEMPERATURE, Effect.IGNORED));
+            assertThat(withEffect).isNotEqualTo(sixArg);
+            assertThatThrownBy(() -> new LlmBundle<>(
+                    cfg, chat, Optional.empty(), Optional.empty(), Optional.empty(), null, null))
+                    .isInstanceOf(NullPointerException.class);
+        }
     }
 }

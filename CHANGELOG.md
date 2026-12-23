@@ -35,7 +35,8 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   rule; on a reload or a store the previous configuration stays live. A forced or default value
   goes through the same validation as a written one. What the rules changed is on the bundle,
   in `policyEffects()`, as `IGNORED`, `FORCED` or `DEFAULTED`, without the value. The values of
-  `api-key` and `memory` are never printed. Without a policy, nothing changes.
+  `api-key` and `memory` are never printed, and user-info in `base-url` is hidden. Without a
+  policy, nothing changes.
 
 - **An eighth example, `KeyRules`** (`./run-rules.sh`), free: all four actions on two blocks,
   the effects on each bundle, and an edit that breaks a rule refused by the reload while the

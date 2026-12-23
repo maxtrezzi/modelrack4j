@@ -657,7 +657,8 @@ registry.onReloadFailure(failure ->
 - **One callback per reload, never one per name.** Two callbacks would let an application
   observe a new `SL` beside an old `SH`, which is a correctness hazard for multi-model flows.
 - **Unchanged blocks keep the same object.** The diff is record equality on the parsed
-  config, so editing `SL` rebuilds `SL` and hands back the identical `SH` instance.
+  config and on any key-rule effects, so editing `SL` rebuilds `SL` and hands back the identical
+  `SH` instance.
 - **A callback means something changed.** A save that resolves to an identical snapshot
   swaps nothing and notifies nobody. It is not a heartbeat.
 - **A listener that throws cannot break reloading.** Exceptions are caught and logged; the

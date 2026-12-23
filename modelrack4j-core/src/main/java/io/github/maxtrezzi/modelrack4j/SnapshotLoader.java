@@ -96,18 +96,33 @@ final class SnapshotLoader<T> {
     }
 
     /**
+     * A staged snapshot together with the policy log lines of the bundles that were built
+     * rather than carried over.
+     *
+     * @param bundles the complete snapshot, sorted by name
+     * @param toLog applied policies whose messages should be logged once the snapshot is
+     *     published (and committed, for a store)
+     */
+    record Loaded<T>(Map<String, LlmBundle<T>> bundles, List<KeyPolicy.Applied> toLog) {
+
+        void logEffects() {
+            toLog.forEach(KeyPolicy.Applied::log);
+        }
+    }
+
+    /**
      * Parses every layer and returns the snapshot it describes.
      *
      * @param previous the live snapshot, whose bundles are carried over where the parsed
-     *     configuration is unchanged; empty on the first load
+     *     configuration and key-rule effects are unchanged; empty on the first load
      * @return a complete snapshot, sorted by name, which may be empty when no layer defines a
      *     configuration (ADR-0057)
      * @throws ConfigValidationException if any block is invalid, carries a key the schema does
-     *     not know, is set to {@code null}, or any provider rejects or fails to build its
-     *     configuration
+     *     not know, violates a {@code reject} key rule, is set to {@code null}, or any provider
+     *     rejects or fails to build its configuration
      * @throws ConfigAccessException if any layer cannot be read
      */
-    Map<String, LlmBundle<T>> load(Map<String, LlmBundle<T>> previous) {
+    Loaded<T> load(Map<String, LlmBundle<T>> previous) {
         return load(previous, layers);
     }
 
@@ -115,24 +130,24 @@ final class SnapshotLoader<T> {
      * Parses the given layers and returns the snapshot they describe.
      *
      * @param previous the live snapshot, whose bundles are carried over where the parsed
-     *     configuration is unchanged
+     *     configuration and key-rule effects are unchanged
      * @param layers the layers to read, which during a store is this registry's list with
      *     the layer being written replaced by its staged text
      * @return a complete snapshot, sorted by name, which may be empty when no layer defines a
      *     configuration (ADR-0057)
      * @throws ConfigValidationException if any block is invalid, carries a key the schema does
-     *     not know, is set to {@code null}, or any provider rejects or fails to build its
-     *     configuration
+     *     not know, violates a {@code reject} key rule, is set to {@code null}, or any provider
+     *     rejects or fails to build its configuration
      * @throws ConfigAccessException if any layer cannot be read
      */
-    Map<String, LlmBundle<T>> load(Map<String, LlmBundle<T>> previous, List<Layer> layers) {
+    Loaded<T> load(Map<String, LlmBundle<T>> previous, List<Layer> layers) {
         Config resolved = ConfigLoader.load(layers);
         ConfigValue rootValue = resolved.root().get(ROOT_PATH);
         if (rootValue == null) {
             // No layer mentions the block at all. That is a registry with nothing in it,
             // which ADR-0057 makes a valid result rather than a failure: whether an empty
             // configuration is a problem depends on what the application needs from it.
-            return Map.of();
+            return new Loaded<>(Map.of(), List.of());
         }
         if (rootValue.valueType() == ConfigValueType.NULL) {
             throw removalRefused(ROOT_PATH, rootValue);
@@ -166,8 +181,12 @@ final class SnapshotLoader<T> {
             // are merged in, a key the file never set looks the same as one it did, and
             // reject and defaultTo could no longer tell them apart.
             KeyPolicy.Applied applied = keyPolicy.apply(name, block.toConfig());
-            LlmConfig config =
-                    LlmConfig.fromBlock(name, applied.block().withFallback(defaults));
+            LlmConfig config;
+            try {
+                config = LlmConfig.fromBlock(name, applied.block().withFallback(defaults));
+            } catch (ConfigValidationException invalid) {
+                throw applied.attribute(name, invalid);
+            }
 
             // ADR-0006, amended by ADR-0069: the per-name diff is record equality on the
             // parsed config and on the effects of the key rules. An unchanged block keeps its
@@ -177,15 +196,12 @@ final class SnapshotLoader<T> {
                     && carried.policyEffects().equals(applied.effects())) {
                 built.put(name, carried);
             } else {
-                built.put(name, buildBundleReportingLinkage(config, applied.effects()));
+                built.put(name, buildBundleReportingLinkage(config, applied));
                 toLog.add(applied);
             }
         }
 
-        // Only once the whole snapshot is built: a reload that fails on a later block
-        // publishes nothing, so it should not report rules applied to bundles it discards.
-        toLog.forEach(KeyPolicy.Applied::log);
-        return Collections.unmodifiableMap(built);
+        return new Loaded<>(Collections.unmodifiableMap(built), List.copyOf(toLog));
     }
 
     /**
@@ -213,7 +229,7 @@ final class SnapshotLoader<T> {
      * classpath into a configuration error.
      *
      * @param config the configuration to build
-     * @param effects what the key rules changed in it
+     * @param applied the policy result for this block (effects and applied rules)
      * @return the bundle
      * @throws ConfigValidationException if the configuration is refused, or if the provider's
      *     jar does not match the classes it runs against
@@ -230,9 +246,9 @@ final class SnapshotLoader<T> {
      *     the method.
      */
     private LlmBundle<T> buildBundleReportingLinkage(
-            LlmConfig config, List<PolicyEffect> effects) {
+            LlmConfig config, KeyPolicy.Applied applied) {
         try {
-            return buildBundle(config, effects);
+            return buildBundle(config, applied);
         } catch (LinkageError mismatched) {
             throw new ConfigValidationException(path(config) + ": provider '"
                     + config.provider() + "' cannot run against the classes on the classpath ("
@@ -242,7 +258,7 @@ final class SnapshotLoader<T> {
         }
     }
 
-    private LlmBundle<T> buildBundle(LlmConfig config, List<PolicyEffect> effects) {
+    private LlmBundle<T> buildBundle(LlmConfig config, KeyPolicy.Applied applied) {
         ProviderFactory factory = factories.get(config.provider());
         if (factory == null) {
             List<String> available = new ArrayList<>(factories.keySet());
@@ -253,8 +269,12 @@ final class SnapshotLoader<T> {
                     + (available.isEmpty() ? "(none)" : String.join(", ", available)));
         }
 
-        validateCapabilities(config, factory);
-        factory.validate(config);
+        try {
+            validateCapabilities(config, factory);
+            factory.validate(config);
+        } catch (ConfigValidationException invalid) {
+            throw applied.attribute(config.name(), invalid);
+        }
         // Before any model is built, as buildCustomProperties explains: a configuration the
         // application rejects must not first construct models that are then thrown away.
         T customProperties = buildCustomProperties(config);
@@ -273,7 +293,7 @@ final class SnapshotLoader<T> {
         if (config.streaming()) {
             streamingChatModel = requireProduced(
                     factory.createStreamingChatModel(config, context), config,
-                    "streaming = true", "streaming chat model");
+                    "streaming = true", "streaming chat model", applied);
             requireListeners(streamingChatModel.get().listeners(), context.chatModelListeners(),
                     config, "streaming chat model");
         }
@@ -282,7 +302,7 @@ final class SnapshotLoader<T> {
         if (config.moderationEnabled()) {
             moderationModel = requireProduced(
                     factory.createModerationModel(config, context), config,
-                    "moderation.enabled = true", "moderation model");
+                    "moderation.enabled = true", "moderation model", applied);
             requireListeners(moderationModel.get().listeners(),
                     context.moderationModelListeners(), config, "moderation model");
         }
@@ -292,9 +312,9 @@ final class SnapshotLoader<T> {
                 chatModel,
                 streamingChatModel,
                 moderationModel,
-                buildMemoryProvider(config, factory),
+                buildMemoryProvider(config, factory, applied),
                 customProperties,
-                effects);
+                applied.effects());
     }
 
     /**
@@ -449,11 +469,12 @@ final class SnapshotLoader<T> {
      * and the object would not be there.
      */
     private static <M> Optional<M> requireProduced(
-            Optional<M> produced, LlmConfig config, String requestedBy, String what) {
+            Optional<M> produced, LlmConfig config, String requestedBy, String what,
+            KeyPolicy.Applied applied) {
         if (produced == null || produced.isEmpty()) {
-            throw new ConfigValidationException(path(config) + " sets "
-                    + requestedBy + ", but provider '" + config.provider()
-                    + "' produced no " + what + ".");
+            throw applied.attribute(config.name(), new ConfigValidationException(path(config)
+                    + " sets " + requestedBy + ", but provider '" + config.provider()
+                    + "' produced no " + what + "."));
         }
         return produced;
     }
@@ -571,7 +592,7 @@ final class SnapshotLoader<T> {
     }
 
     private static Optional<ChatMemoryProvider> buildMemoryProvider(
-            LlmConfig config, ProviderFactory factory) {
+            LlmConfig config, ProviderFactory factory, KeyPolicy.Applied applied) {
         if (config.memory().isEmpty()) {
             return Optional.empty();
         }
@@ -594,7 +615,7 @@ final class SnapshotLoader<T> {
             // empty, so what it returns is always present.
             TokenCountEstimator estimator = requireProduced(
                     factory.createTokenCountEstimator(config), config,
-                    "memory.type = token-window", "token count estimator").get();
+                    "memory.type = token-window", "token count estimator", applied).get();
             return Optional.of(memoryId -> TokenWindowChatMemory.builder()
                     .id(memoryId)
                     .maxTokens(maxTokens, estimator)

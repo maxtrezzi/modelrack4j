@@ -7705,34 +7705,76 @@ ADR-0069 is `Accepted` with these answers, and ADR-0006's status line names the 
   appear only without `-q`; the Javadoc, the `--help` and the manual say so. The README, the
   manual's *Examples* table, `AGENTS.md` and the other seven scripts now count eight.
 
-#### Mutation tests, 2026-12-21
+- **Review fixes, 2026-12-23:**
+  - **`base-url` user-info redaction:** `KeyPolicy.replaced` now passes string `base-url` values
+    through `LlmConfig.withoutUserInfo`, and prints only the HOCON type name if a malformed
+    non-string `base-url` is replaced, so credentials in a URL never reach a `WARN` log.
+  - **Rule attribution on validation failures (ADR-0069, point 7):** `LlmConfig`'s constructor
+    and `SnapshotLoader`'s capability checks operate on Java values after `ConfigOrigin` is
+    gone, so `ConfigKey.toHocon`'s origin never appeared in most validation errors. `Applied`
+    now attributes validation failures from `LlmConfig.fromBlock`, `validateCapabilities`,
+    `factory.validate` and `requireProduced` to the applied rule(s) whose key path the message
+    names (with word-boundary matching after stripping the `llm.<name>` prefix). `ConfigKey`
+    now also uses the two-argument `ConfigValueFactory.fromAnyRef`/`fromMap(..., origin)`
+    overloads, and catches `Duration.toNanos()` overflow as a `ConfigValidationException`
+    naming the rule.
+  - **`Double.NaN` temperature validation:** `LlmConfig` now checks `Double.isNaN` explicitly
+    (`KeyRule.force(Double.NaN)` previously bypassed `< 0.0 || > 2.0`), and `KeyPolicy.sameValue`
+    compares doubles with `Double.compare`.
+  - **Semantic `memory` comparison in `sameValue`:** `KeyPolicy.sameValue` now parses the raw
+    `memory` sub-block through a package-private `LlmConfig.parseMemory` helper instead of
+    `unwrapped().equals`, so a `token-window` omitting `allow-remote-token-counting`, a cleared
+    `= null` field from a lower layer, or a HOCON coercion no longer emits a false `WARN`.
+  - **Malformed dotted-key parents and `= null` under `ignore()`:** verified via `javap` on
+    Typesafe Config `1.4.9` that `SimpleConfig.hasPath("moderation.enabled")` returns `false`
+    rather than throwing when `moderation = true`, making the old `catch (ConfigException)`
+    unreachable and letting `force`/`defaultTo` overwrite `moderation = true` silently.
+    `applyOne` now refuses a non-object parent explicitly, and `IGNORE` always calls
+    `block.withoutPath(key.path())` so a `= null` cleared in a higher layer does not shadow
+    the library's defaults.
+  - **Deferred logging on `store()` rollback:** `SnapshotLoader.load` now returns a
+    package-private `Loaded<T>` holding the staged map and `toLog`; `LlmRegistry` calls
+    `logEffects()` only after publish (and, for `store()`, after `staged.commit()`).
+  - **Glob `Pattern.DOTALL`, value equality on `KeyRule`/`KeyPolicy`, raw-type guard, and docs
+    alignment:** `BlockScope.compile` uses `Pattern.DOTALL`; `KeyRule` and `KeyPolicy`
+    implement `equals`/`hashCode`; `KeyPolicy.Builder.rule` rejects raw-type value mismatches;
+    `KeyPolicy.Message` uses an explicit `Level` enum; stale pre-ADR-0069 diff wording in
+    `LlmRegistry`, `SnapshotLoader`, `part-2-reference.md`, `README.md` and the missing `rules`
+    entry at `AGENTS.md:246` were updated.
 
-PIT on the eight new and changed classes (`KeyPolicy*`, `KeyRule*`, `ConfigKey*`,
-`BlockScope*`, `PolicyEffect*`, `LlmBundle*`, `ReloadChange*`, `SnapshotLoader*`), on the
-final tree, with the module's own configuration and `-DtargetClasses` narrowed to them:
+#### Mutation tests, 2026-12-21 and 2026-12-23
 
-- **First run: 33 mutants not killed** — 25 survived, 8 with no coverage. Almost all were in the
-  log messages: whether a `force` warns, the text of the warning, and whether a secret is left
-  out of it. No test read a message, because core's tests bind no SLF4J provider.
-- **The fix:** nine tests that call `KeyPolicy.apply` directly and read the messages it returns,
-  including one that a forced `api-key` and a forced `memory` print neither value.
-- **Second run: 170 mutants, 166 killed, test strength 98%, no mutant without coverage.** The
-  four survivors are accepted:
-  - `SnapshotLoader.load`, the call that writes the collected lines, and the `WARN`/`DEBUG`
-    branch in `Applied.log`: they write to SLF4J, which core's tests do not bind. What is
-    written is tested; that it reaches a binding is SLF4J's part.
-  - `BlockScope.hashCode` returning `0`: a legal hash. Equality is tested.
-  - `BlockScope.stringAt` returning `""` for a value that is not text: equivalent, because a
-    scope's text is never blank, so `""` matches no scope, as `null` does.
+PIT on the new and changed classes with the module's own configuration and `-DtargetClasses`
+narrowed to them:
+
+- **2026-12-21 first run (8 classes): 33 mutants not killed** — 25 survived, 8 with no coverage.
+  Almost all were in the log messages. Adding 9 tests (7 calling `KeyPolicy.apply` directly in
+  `Messages`, plus `theKeys` and `scopesHaveValueEquality`) brought the second run to 170
+  mutants, 166 killed (98%). That run misclassified `BlockScope.stringAt` returning `""` as
+  equivalent: `BlockScope.modelName("*")` is non-blank and its glob matches `""`, so a block
+  with a non-text `model-name` would falsely match.
+- **2026-12-23 post-review run (9 classes: `KeyPolicy*`, `KeyRule*`, `ConfigKey*`,
+  `BlockScope*`, `PolicyEffect*`, `LlmBundle*`, `ReloadChange*`, `SnapshotLoader*`,
+  `LlmConfig*`):** **254 mutants, 249 killed, test strength 98%, 0 without coverage.**
+  `BlockScope.stringAt` is now killed by `forModel("*")` against missing/non-text `model-name`.
+  The five survivors are accepted:
+  - `SnapshotLoader$Loaded.logEffects` (`forEach`) and `KeyPolicy$Applied.log` (`Level.WARN`
+    branch): they write to SLF4J, which core's tests do not bind. What is written and when
+    `toLog` is populated are tested; delivery to a binding is SLF4J's part.
+  - `BlockScope.hashCode`, `KeyRule.hashCode` and `KeyPolicy.hashCode` returning `0`: legal
+    hashes; equality is tested for all three.
 
 #### Verified
 
-On 2026-12-21, on this branch:
+On 2026-12-23, on this branch:
 
-- `mvn verify` from the root: BUILD SUCCESS. Core runs 297 tests, 2 skipped, of which 30 are the
-  new `KeyPolicyTest`; the six provider modules and the examples pass unchanged. No existing test
-  was edited.
-- The Javadoc build shows no warning on the new or changed types. Its 7 warnings are on
-  `ReloadFailure`, `MemoryConfig` and `ReloadChange`, and were there before.
-- `build/check-docs.py`: no problems.
+- `mvn clean verify` from the root: BUILD SUCCESS across all 10 modules (400 tests total, 0
+  failures, 0 skipped). Core runs 309 tests, of which 39 are in `KeyPolicyTest` and 44 in
+  `LlmConfigTest` (including `Double.NaN` and infinities); the six provider modules (89 tests)
+  and the examples (2 tests) pass unchanged.
+- `./run-rules.sh` ran against the installed artifacts and printed all four steps as expected.
+- `mvn -pl modelrack4j-core javadoc:javadoc`: no warning on the new or changed types (the 7
+  pre-existing warnings are on `ReloadFailure`, `MemoryConfig`, `ReloadChange`,
+  `StaleLayerException` and `UnknownConfigurationException`).
+- `build/check-docs.py`: checked 69 ADRs and 85 tracked markdown files, no problems found.
 - No live run. Nothing in this entry calls a model.

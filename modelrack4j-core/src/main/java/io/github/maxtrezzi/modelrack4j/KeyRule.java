@@ -116,6 +116,18 @@ public final class KeyRule<V> {
         return Optional.ofNullable(value);
     }
 
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof KeyRule<?> that
+                && action == that.action
+                && Objects.equals(value, that.value);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(action, value);
+    }
+
     /**
      * Describes the rule without its value, which may be a secret.
      *
