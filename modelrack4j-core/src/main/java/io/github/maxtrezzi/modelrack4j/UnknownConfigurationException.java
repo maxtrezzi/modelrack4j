@@ -32,6 +32,11 @@ public final class UnknownConfigurationException extends ModelrackException {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * The configuration name that was requested.
+     *
+     * @serial the configuration name that was requested
+     */
     private final String configurationName;
 
     /**

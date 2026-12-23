@@ -8217,3 +8217,97 @@ On 2026-12-23, on this branch:
 - `python3 build/check-docs.py`: checked 72 ADRs and 88 tracked markdown files, no problems
   found.
 - No live run. Nothing in this entry calls a model.
+
+---
+
+### P68 — Javadoc cleanup, documentation drift fixes and audit closeout
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p68-javadoc-docs-and-audit-closeout` ·
+**Raised by:** final verification and closeout pass of the 0.6.0 audit (following P64–P67) on
+2026-12-23
+
+#### What changed
+
+1. **Javadoc warnings cleared across all 10 modules (0 `javadoc` warnings, 0 `javac` warnings).**
+   - `modelrack4j-core`: added main descriptions to the compact constructor Javadocs in
+     `ReloadFailure`, `MemoryConfig.MessageWindow`, `MemoryConfig.TokenWindow`, and
+     `ReloadChange`; documented the private serialized fields in `StaleLayerException`
+     (`layerId`, `current`) and `UnknownConfigurationException` (`configurationName`) with main
+     descriptions and `@serial` tags.
+   - All 6 provider factories (`OpenAiProviderFactory`, `AnthropicProviderFactory`,
+     `GeminiProviderFactory`, `GlmProviderFactory`, `OllamaProviderFactory`,
+     `MistralProviderFactory`): added explicit public no-arg constructors with concise Javadoc
+     comments for `ServiceLoader` instantiation, clearing the default-constructor warnings.
+2. **Unused import removed.** Removed unused `java.nio.charset.StandardCharsets` from
+   `modelrack4j-examples`'s `CatalogTest`.
+3. **Three minor documentation drifts fixed.**
+   - `docs/tasks/open-decisions.md`: updated `D1 to D9 are all settled` to `D1 to D10 are all
+     settled` (D10 was settled on 2026-09-07 under ADR-0061).
+   - `docs/adr/README.md`: moved ADR-0069 and ADR-0070 from **Process** into **Structure and
+     configuration**.
+   - `modelrack4j-examples` `AtomicSnapshot`: included `{@link KeyRules}` in the `@implNote`
+     list of free examples.
+4. **Real P67 test gap closed (caught by PIT).** Full mutation testing on `modelrack4j-core`
+   uncovered a surviving `NegateConditionalsMutator` mutant in `LlmRegistry$Registration.close`
+   (`if (closed.compareAndSet(false, true)) { list.remove(this); }`): because `notify()` skips
+   closed entries via `isClosed()`, existing tests passed even when `list.remove(this)` did not
+   run on the first `close()`, silently retaining closed registrations in the list (defeating
+   ADR-0072's leak-prevention guarantee). Added package-private `reloadListenerCount()` and
+   `failureListenerCount()` on `LlmRegistry`, added
+   `ConfigSourceTest.ListenerUnsubscription.closeRemovesRegistrationFromInternalLists()`, and
+   asserted zero remaining reload listeners at the end of
+   `concurrentCloseDuringReloadsIsThreadSafe()`.
+
+#### Verified
+
+On 2026-12-23, on this branch (OpenJDK 21.0.13.0.3, Maven 3.9.15):
+
+- `mvn clean install` across all 10 modules: BUILD SUCCESS, **481 tests** (380 in core, 99
+  across the 6 provider modules — 13 OpenAI, 15 Anthropic, 15 Gemini, 28 GLM, 15 Ollama, 13
+  Mistral — and 2 in examples), 0 failures, 0 errors, 0 skipped, **0 `javac` warnings** and
+  **0 `javadoc` warnings** across all 10 modules.
+- **PIT mutation testing on `modelrack4j-core`** (on fresh `target/classes` after `clean
+  install`; `mutations.xml` confirmed to cover all 44 mutated classes including P67's
+  `LlmConfig$Builder` and `LlmRegistry$Registration`):
+  - Full core run (before closing the `Registration.close` gap): **522 mutations**, **514
+    killed (98%)** — 513 `KILLED` + 1 `TIMED_OUT` (`LlmRegistry$Builder.chooseNotifier`, the
+    expected watcher-disable timeout) — **7 `SURVIVED`**, **1 `NO_COVERAGE`**; line coverage
+    1260/1288 (98%), test strength 99%.
+  - Classification of all 9 non-`KILLED` mutants:
+    - 1 real P67 test gap: `LlmRegistry$Registration.close:792` (`NegateConditionalsMutator`) —
+      closed and killed in the re-run below.
+    - 6 known equivalent mutants (baseline since P41/P48/P49/P54): `LlmRegistry.reload:506`
+      (`EmptyObjectReturnValsMutator`, `Optional.empty()` → `Optional.empty()`) and the 5
+      redundant `BlockReader.record` calls in `scoped`, `has`, `string`, `dbl`, and `value`
+      (lines 69, 75, 80, 109, 119; every call site already records the path via its paired
+      check/read).
+    - 1 expected timeout: `LlmRegistry$Builder.chooseNotifier:1212` (`NullReturnValsMutator`,
+      counted as killed by PIT).
+    - 1 intentionally uncovered line (baseline documented in `AGENTS.md`):
+      `WritableFileConfigSource.stage:159` (`VoidMethodCallMutator` removing `discardStaged` in
+      the `finally` cleanup branch for an I/O failure between `createTempFile` and
+      `writeString`).
+  - Targeted re-run on `io.github.maxtrezzi.modelrack4j.LlmRegistry*` after adding the leak
+    test (`LlmRegistry`, `LlmRegistry$Builder`, `LlmRegistry$Registration`): **76 mutations**,
+    **75 killed (99%)** — 74 `KILLED` + 1 `TIMED_OUT` (`chooseNotifier:1220`) — **1 `SURVIVED`**
+    (the equivalent `Optional.empty()` in `reload:506`), **0 `NO_COVERAGE`**, line coverage
+    217/217 (100%). Zero non-equivalent survivors remain anywhere in `modelrack4j-core`.
+- **JaCoCo coverage** (`org.jacoco:jacoco-maven-plugin:0.8.12`, run after PIT):
+
+  | Module | Line | Branch | Instruction |
+  |---|---|---|---|
+  | `modelrack4j-core` | 1426/1458 (97.8%) | 497/520 (95.6%) | 6515/6656 (97.9%) |
+  | `modelrack4j-provider-openai` | 45/45 (100.0%) | 4/4 (100.0%) | 197/197 (100.0%) |
+  | `modelrack4j-provider-anthropic` | 41/41 (100.0%) | 0/0 (n/a) | 158/158 (100.0%) |
+  | `modelrack4j-provider-gemini` | 41/41 (100.0%) | 0/0 (n/a) | 168/168 (100.0%) |
+  | `modelrack4j-provider-glm` | 43/43 (100.0%) | 4/4 (100.0%) | 171/171 (100.0%) |
+  | `modelrack4j-provider-ollama` | 32/32 (100.0%) | 0/0 (n/a) | 135/135 (100.0%) |
+  | `modelrack4j-provider-mistral` | 45/45 (100.0%) | 0/0 (n/a) | 171/171 (100.0%) |
+
+- **Free examples** (against freshly installed `0.6.0-SNAPSHOT` jars): `KeyRules`,
+  `DatabaseSource`, `CustomProperties`, `AtomicSnapshot` (0 torn pairs via `snapshot()`), and
+  `LocalDevelopment` (gracefully handles absent local Ollama server and demonstrates refusal
+  of `production.conf` alone without `OPENAI_API_KEY`) — all 5 exited 0.
+- `python3 build/check-docs.py`: checked 72 ADRs and 88 tracked markdown files, no problems
+  found.
+- No live API run. Nothing in this entry calls a paid provider.

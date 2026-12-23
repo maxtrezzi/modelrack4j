@@ -746,6 +746,14 @@ public final class LlmRegistry<T> implements AutoCloseable {
         }
     }
 
+    int reloadListenerCount() {
+        return reloadListeners.size();
+    }
+
+    int failureListenerCount() {
+        return failureListeners.size();
+    }
+
     private static <E> void notify(List<Registration<E>> listeners, E event, String what) {
         for (Registration<E> registration : listeners) {
             if (registration.isClosed()) {

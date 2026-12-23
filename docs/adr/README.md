@@ -116,6 +116,8 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0060](0060-the-registry-hands-over-its-writable-layers.md) | The registry hands over its writable layers | Accepted |
 | [0062](0062-a-provider-declares-its-key-requirements.md) | A provider declares whether a block may or must set `api-key` and `base-url` | Accepted |
 | [0063](0063-listeners-are-registered-on-the-registry-and-reach-the-factory-in-a-context.md) | Model listeners are registered on the registry, per configuration, and reach the factory in a context | Accepted |
+| [0069](0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) | Key rules are declared in code and run on the raw block, before the defaults | Accepted — when the log lines are written amended by ADR-0070 |
+| [0070](0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md) | Warn when an edit is overridden by a key rule, even if nothing is rebuilt | Accepted |
 | [0030](0030-one-timeout-in-the-schema.md) | One `timeout` in the schema; providers map it onto their own client | Accepted |
 | [0018](0018-manage-langchain4j-versions-via-bom.md) | Manage LangChain4j versions by importing its BOM | Accepted — the BOM import set amended by ADR-0022 |
 | [0022](0022-glm-via-the-community-module-and-its-bom.md) | Take GLM from the community module, and import its BOM alongside the main one | Accepted |
@@ -154,7 +156,5 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0045](0045-publish-through-the-central-portal-from-a-release-profile.md) | Publish through the Central Portal, from a `release` profile, with the last step manual | Accepted |
 | [0064](0064-scan-dependencies-for-known-vulnerabilities-as-a-required-check.md) | Scan the dependencies for known vulnerabilities, as a required check and weekly | Accepted |
 | [0068](0068-publish-no-advisory-of-our-own-for-a-vulnerability-in-a-dependency.md) | Publish no advisory of our own for a vulnerability in a dependency | Accepted |
-| [0069](0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) | Key rules are declared in code and run on the raw block, before the defaults | Accepted — when the log lines are written amended by ADR-0070 |
-| [0070](0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md) | Warn when an edit is overridden by a key rule, even if nothing is rebuilt | Accepted |
 | [0061](0061-work-lands-on-dev-and-main-carries-releases.md) | Work lands on `dev`; `main` carries releases only | Accepted — the release pull request's head amended by ADR-0067 |
 | [0067](0067-a-release-pull-request-records-main-as-a-parent.md) | A release pull request records `main` as a parent | Accepted |

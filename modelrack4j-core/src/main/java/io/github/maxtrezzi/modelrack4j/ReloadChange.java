@@ -42,7 +42,11 @@ import java.util.TreeSet;
  */
 public record ReloadChange(Set<String> updated, Set<String> added, Set<String> removed) {
 
-    /** @throws NullPointerException if any set is null */
+    /**
+     * Copies each name set into an unmodifiable sorted set and rejects null sets.
+     *
+     * @throws NullPointerException if any set is null
+     */
     public ReloadChange {
         updated = sortedCopy(updated, "updated");
         added = sortedCopy(added, "added");
