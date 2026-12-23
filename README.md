@@ -32,8 +32,8 @@ through `provider = openai` and a `base-url`, with no key unless the server asks
 [Providers](#providers).
 
 That is the whole idea. A block can also carry [values of your own](#values-of-your-own), and
-then the registry hands them back as a type you define. [Quick start](#quick-start) has the
-dependencies and the full schema.
+your code can put [rules on what the files may set](#key-rules) so a configuration edit cannot
+break your application. [Quick start](#quick-start) has the dependencies and the full schema.
 
 > **Unofficial and independent.** modelrack4j is not affiliated with, endorsed by, or part
 > of the LangChain4j project. It depends on LangChain4j; it does not speak for it. That is
@@ -529,6 +529,55 @@ can never leave a new prompt template beside an old model.
 from, so a misspelled `temperatur` is caught rather than silently ignored. Anything inside
 `custom-properties` is yours, and is never checked.
 
+### Key rules
+
+Moving model settings into a file makes them easy to change, but some settings still belong to
+the application because the wrong value breaks it or violates a rule it cannot relax: a model
+that rejects a non-default `temperature` at the first request, a production requirement that
+request logging stays off because prompts carry user data, or a block whose prompt design fixes
+its sampling settings.
+
+Declare those constraints in Java with a `KeyPolicy` and pass it to the builder:
+
+```java
+KeyPolicy policy = KeyPolicy.builder()
+        .forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())
+        .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(false))
+        .forBlock("SUPPORT", ConfigKey.TEMPERATURE, KeyRule.ignore())
+        .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofSeconds(30)))
+        .build();
+
+var registry = LlmRegistry.builder()
+        .configFiles(List.of(Path.of("llm.conf")))
+        .keyPolicy(policy)
+        .build();
+```
+
+Each rule picks a scope (`forAll`, `forProvider`, `forBlock` or `forModel` with `*`), a key from
+`ConfigKey`, and one of four actions:
+
+- **`reject()`** — a block that sets the key fails to load, naming the key, the file and line,
+  and the rule. On a reload or a `store()`, the bad text is refused and the previous
+  configuration stays live.
+- **`ignore()`** — the key is removed from the block, so the library's default or the provider's
+  own value applies, and a `WARN` is logged.
+- **`force(value)`** — the key always has that value, whatever the file writes. If the file
+  wrote a different value, a `WARN` is logged — including on a reload where nothing live changed.
+- **`defaultTo(value)`** — the application's value applies when the file does not set the key,
+  ahead of the library's own defaults (such as `timeout = 60s`).
+
+Rules live only in code — a configuration file cannot declare, change or remove them, which is
+what protects the application from its file. They run on each block as the layers wrote it,
+before the library's defaults are added; forced and default values go through the same
+validation as written ones; and a rule that can never apply because an earlier rule already
+covers the same blocks is refused with an `IllegalArgumentException` when you declare it.
+
+What the rules changed on each block is visible on the bundle through `bundle.policyEffects()`
+(`IGNORED`, `FORCED` or `DEFAULTED`, without secret values). Run `./run-rules.sh` to see all
+four actions offline with no API key, and see
+[Key rules](docs/manual/part-2-reference.md#key-rules) in the reference for every key, scope and
+redaction rule.
+
 ### Layering
 
 Files are listed **lowest precedence first**; the last one wins on conflict.
@@ -691,7 +740,7 @@ These are logged on whichever thread caused them — the watcher's, or your own 
   cannot stop the others.
 
 The reference has [the full table](docs/manual/part-2-reference.md#logging), including what
-writing a layer back logs.
+[key rules](#key-rules) and writing a layer back log.
 
 Successful reloads are not logged. If you want that, register `onReload` and log what it
 gives you.

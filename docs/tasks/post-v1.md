@@ -7805,6 +7805,10 @@ ADR-0069 is `Accepted` with these answers, and ADR-0006's status line names the 
   - **The fifth survivor of the second review was dated wrong**, as found before that review. It
     was in `attributeProviderRefusal`, which that review added.
 
+- **README and tutorial, 2026-12-23:** added a *Key rules* section with a `KeyPolicy` example and
+  an opening pointer in `README.md` (plus the logging link), and an offline *Key rules* section in
+  `docs/manual/part-1-tutorial.md` with the captured output of `./run-rules.sh`.
+
 #### Mutation tests, 2026-12-21 and 2026-12-23
 
 PIT on the new and changed classes with the module's own configuration and `-DtargetClasses`
@@ -7839,13 +7843,14 @@ narrowed to them:
 
 #### Verified
 
-On 2026-12-23, on this branch, after the fourth review:
+On 2026-12-23, on this branch, after the fourth review and README/tutorial additions:
 
-- `mvn clean verify` from the root: BUILD SUCCESS across all 10 modules, 423 tests, 0 failures, 0
-  compiler warnings in core. Two were skipped, because this run was made as `root` again. Core runs
-  332 tests, of which 61 are in `KeyPolicyTest`.
-- The `KeyRules` example printed the same output as before the change.
-- `build/check-docs.py`: 70 ADRs, no problems found.
+- `mvn clean verify` from the root (non-root user): BUILD SUCCESS across all 10 modules, 423 tests,
+  0 failures, 0 skipped, 0 compiler warnings in core. Core runs 332 tests, of which 61 are in
+  `KeyPolicyTest`.
+- `./run-rules.sh` ran against the installed artifacts and its captured output matches the block
+  in `docs/manual/part-1-tutorial.md`.
+- `build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems found.
 
 Before it, after the third review:
 

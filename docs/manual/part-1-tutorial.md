@@ -46,6 +46,7 @@ the output depends on a model's answer, it says so instead of inventing one.
 | [9. Three models at once](#9-three-models-at-once) | the council | **sends requests** |
 | [10. In your own project](#10-in-your-own-project) | the dependency and ten lines of Java | offline |
 | [Values of your own](#values-of-your-own) | a few application values inside the block | offline |
+| [Key rules](#key-rules) | constrain what a file may set, in code | offline |
 | [If your configuration is not in a file](#if-your-configuration-is-not-in-a-file) | a layer from a database, and `reload()` | offline |
 
 ---
@@ -687,6 +688,113 @@ must be quick — parse, check, return; no network. And these values are part of
 configuration's identity: editing one rebuilds that bundle, exactly as editing `temperature`
 would. That is what makes the check meaningful, and it is why `custom-properties` is for a few
 small stable values rather than for data.
+
+---
+
+## Key rules
+
+Everything so far moves choices from Java into a configuration file. Sometimes you want to draw
+a line the other way: keep the rest configurable, while stopping a file edit from setting a
+value that breaks your application or violates a rule it cannot relax.
+
+Three common cases:
+
+- `claude-sonnet-5` rejects a non-default `temperature` with HTTP 400 on the first request — you
+  want the file refused when it loads, not when a user asks a question.
+- `log-requests = true` writes users' prompts into the application logs — in production you want
+  it off, whatever a file says.
+- A block's prompt design depends on the provider's own temperature, or your application wants a
+  30-second default timeout instead of the library's 60 seconds.
+
+Declare those rules in Java with a `KeyPolicy` and pass it to the builder:
+
+```java
+KeyPolicy policy = KeyPolicy.builder()
+        .forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())
+        .forBlock("SUPPORT", ConfigKey.TEMPERATURE, KeyRule.ignore())
+        .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(false))
+        .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofSeconds(30)))
+        .forProvider("ollama", ConfigKey.MEMORY,
+                KeyRule.defaultTo(new MemoryConfig.MessageWindow(10)))
+        .build();
+
+var registry = LlmRegistry.builder()
+        .configFiles(List.of(Path.of("llm.conf")))
+        .keyPolicy(policy)
+        .build();
+```
+
+Rules live only in code — a configuration file cannot declare, change or remove them, which is
+what protects your application from its file. Four things decide how they run:
+
+- **They see what the file wrote, before the library's defaults.** That is why `defaultTo` on
+  `TIMEOUT` replaces the library's 60-second default when the file is silent, and why `reject()`
+  on `STREAMING` or `LOG_REQUESTS` does not fail on a block that never wrote those keys.
+- **First matching rule wins, per key.** Rules are checked in declaration order. If you add a
+  rule that can never apply — for example, a `forBlock` rule after a `forAll` rule on the same
+  key — the builder refuses it at once with an `IllegalArgumentException`.
+- **Rule values are validated like file values.** A `force` or `defaultTo` cannot make an
+  invalid value valid: forcing `temperature` to `3.0` fails to load and names the rule that set
+  it.
+- **What changed is on the bundle.** `bundle.policyEffects()` lists each `IGNORED`, `FORCED` and
+  `DEFAULTED` key (without secret values). An `ignore` that removes a value and a `force` that
+  replaces a different one also write a `WARN` to the log — including when an edit at run time
+  adds an overridden value and `reload()` returns empty because nothing live changed.
+
+### Watching it run, offline
+
+`./run-rules.sh` runs the `KeyRules` example using the policy above. It sends no request and
+needs no API key:
+
+```bash
+./run-rules.sh
+```
+
+```
+Running KeyRules
+1. A rule that can never apply is refused when it is declared.
+   refused: Key rule #2 (blockName("SUPPORT") temperature: force) can never apply: rule #1 (allBlocks() temperature: ignore) comes first and covers the same blocks.
+
+2. The registry is built. What is live, and what the rules did:
+   ASSISTANT (anthropic, claude-sonnet-5)
+     temperature  : (not set)
+     log-requests : false
+     timeout      : 90s
+     memory       : (none)
+     effects      : [log-requests FORCED]
+   SUPPORT (ollama, llama3.2)
+     temperature  : (not set)
+     log-requests : false
+     timeout      : 30s
+     memory       : MessageWindow[maxMessages=10]
+     effects      : [temperature IGNORED, log-requests FORCED, timeout DEFAULTED, memory DEFAULTED]
+
+3. Someone adds temperature = 0.2 to ASSISTANT.
+   rejected: llm.ASSISTANT.temperature is set (application.conf: 8), but key rule #1 of the registry's KeyPolicy (modelName("claude-sonnet-5*") temperature: reject) forbids it. Remove it from the file.
+   ASSISTANT is still the same bundle: true
+
+4. The file is repaired, and SUPPORT's temperature removed.
+   What is live does not change, because the rule ignored the
+   value; the effects do, so the reload reports SUPPORT:
+   reload() says updated=[SUPPORT] added=[] removed=[]
+   SUPPORT (ollama, llama3.2)
+     temperature  : (not set)
+     log-requests : false
+     timeout      : 30s
+     memory       : MessageWindow[maxMessages=10]
+     effects      : [log-requests FORCED, timeout DEFAULTED, memory DEFAULTED]
+
+The file still decides everything the application left to it. The rest
+is in code, where a file cannot change it, and on the bundle, where you can see it.
+```
+
+As in step 7, `./run-rules.sh` passes `-q` to Maven, which hides the `WARN` lines from the log.
+Run `mvn -pl modelrack4j-examples exec:java -Dexec.mainClass=io.github.maxtrezzi.modelrack4j.examples.KeyRules`
+without `-q` to see the `WARN` lines for `log-requests`, `temperature` and the rejected reload
+as well.
+
+The reference has the full list of keys, scopes, redaction rules and logging behaviour in
+[Key rules](part-2-reference.md#key-rules).
 
 ---
 
