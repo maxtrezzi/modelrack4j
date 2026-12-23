@@ -624,18 +624,17 @@ would report every key after it as unknown — and `rethrowFirstMissing` reprodu
 failure by asking Typesafe Config again, because the tutorial prints that message as real
 output three times.
 
-**`memory` is the one sub-block that builds a validating object during the parse, and that is
-why `readMemory` goes through `built(...)`.** `MemoryConfig.MessageWindow` checks its own range
-in its constructor, so constructing it from `requiredInt`'s placeholder threw
-*"max-messages must be greater than 0, was 0"* before `requireNoUnknownKeys` could name the
-`max-mesages` that hid the key — the missing key rather than the misspelling, which is the
-failure ADR-0056 exists to prevent, and which the reference already promised was handled *"at
-every depth"*. Every other value defers construction to after the checks, because `fromBlock`
-builds the record last. Do not construct a `MemoryConfig` from a collected placeholder; the
-empty variant `built` yields never escapes, since `rethrowFirstMissing` throws for the same
-value a moment later. A key belonging to the *other* variant is asked for on purpose, in
-`requireNotSetForType`, so that a documented key is refused in its own words instead of being
-reported as one the library does not know.
+**`memory` defers `MemoryConfig` construction until after `requireNoUnknownKeys` and
+`rethrowFirstMissing` (P64).** `readMemory` collects every key and returns a
+`Supplier<Optional<MemoryConfig>>` whose `buildMemory` helper runs only once unknown-key and
+missing-key checks have passed. That prevents `MemoryConfig`'s constructor range check
+(*"max-messages must be greater than 0, was 0"*) from firing before `requireNoUnknownKeys` can
+name a misspelling such as `max-mesages` or a stray key beside an invalid bound — the failure
+ADR-0056 exists to prevent, and which the reference promises is handled *"at every depth"* —
+and lets `buildMemory` attach `llm.<name>` and the value's origin to range failures. Do not
+construct `MemoryConfig` eagerly inside `readMemory`. A key belonging to the *other* variant is
+asked for on purpose, in `requireNotSetForType`, so that a documented key is refused in its own
+words instead of being reported as one the library does not know.
 
 **An empty configuration is valid and `null` never removes one (ADR-0057, ADR-0058).** No `llm`
 block, or one defining no names, gives an empty registry rather than a failure; that is what
@@ -679,7 +678,10 @@ the file and to detect that it changed, but never to choose what to watch. The T
 spike refuted the opposite instruction, which this file carried for months: resolving to the
 real path cannot see a Kubernetes ConfigMap swap the link target. The filename filter is
 conditional on that — filter by filename for a plain file, but for a symlinked one accept
-*any* event in the directory, then re-resolve and compare.
+*any* event in the directory, then re-resolve and compare. `ConfigWatcher.group` still resolves
+the *parent* directory with `toRealPath()` to deduplicate registrations, so swapping a symlink
+on a parent or ancestor directory itself is not detected — only edits or symlink swaps inside
+the watched directory are.
 
 macOS `WatchService` is polling-based internally. Its latency is measured on Linux only and
 the gap is stated rather than papered over; do not substitute a plausible figure.
