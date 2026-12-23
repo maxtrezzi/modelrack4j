@@ -28,10 +28,15 @@ import java.util.Objects;
  * @implNote Superseded bundles are not closed, so an object obtained before the removal stays
  *     usable for in-flight work; only the lookup fails.
  */
-public final class UnknownConfigurationException extends RuntimeException {
+public final class UnknownConfigurationException extends ModelrackException {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * The configuration name that was requested.
+     *
+     * @serial the configuration name that was requested
+     */
     private final String configurationName;
 
     /**

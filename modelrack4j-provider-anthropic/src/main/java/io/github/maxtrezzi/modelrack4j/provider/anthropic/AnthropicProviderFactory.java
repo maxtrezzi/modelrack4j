@@ -41,6 +41,10 @@ public final class AnthropicProviderFactory implements ProviderFactory {
     /** The value that selects this factory in a block's {@code provider} key. */
     public static final String PROVIDER_ID = "anthropic";
 
+    /** Creates an Anthropic provider factory. Used by {@link java.util.ServiceLoader}. */
+    public AnthropicProviderFactory() {
+    }
+
     @Override
     public String providerId() {
         return PROVIDER_ID;

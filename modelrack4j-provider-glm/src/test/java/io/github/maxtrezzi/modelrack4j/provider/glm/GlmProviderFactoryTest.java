@@ -145,6 +145,24 @@ class GlmProviderFactoryTest {
     }
 
     @Test
+    @DisplayName("direct calls without an api-key fail with IllegalArgumentException")
+    void directCallWithoutApiKeyThrows() {
+        LlmConfig withoutKey = new LlmConfig("SL", Optional.empty(), "glm", Optional.empty(),
+                Optional.empty(), MODEL, Optional.empty(), Duration.ofSeconds(60), false, false,
+                false, Optional.empty(), false, "{}");
+
+        assertThatThrownBy(() -> factory.validate(withoutKey))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("llm.SL has no api-key, and provider 'glm' requires one");
+        assertThatThrownBy(() -> factory.createChatModel(withoutKey))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("llm.SL has no api-key, and provider 'glm' requires one");
+        assertThatThrownBy(() -> factory.createStreamingChatModel(withoutKey))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("llm.SL has no api-key, and provider 'glm' requires one");
+    }
+
+    @Test
     @DisplayName("the chat model carries the configured model name and temperature")
     void chatModelIsParameterised() {
         var model = factory.createChatModel(config(Optional.of(0.9), false));
@@ -154,6 +172,17 @@ class GlmProviderFactoryTest {
         assertThat(model).isInstanceOf(ZhipuAiChatModel.class);
         assertThat(model.defaultRequestParameters().modelName()).isEqualTo(MODEL);
         assertThat(model.defaultRequestParameters().temperature()).isEqualTo(0.9);
+    }
+
+    @Test
+    @DisplayName("an omitted temperature is left to the provider rather than defaulted here")
+    void omittedTemperatureIsNotInvented() {
+        LlmConfig config = config(Optional.empty(), false);
+
+        assertThat(factory.createChatModel(config).defaultRequestParameters().temperature())
+                .isNull();
+        assertThat(factory.createStreamingChatModel(config).orElseThrow()
+                .defaultRequestParameters().temperature()).isNull();
     }
 
     @Test
@@ -246,8 +275,8 @@ class GlmProviderFactoryTest {
     @DisplayName("16 bytes is the boundary: 15 is refused, 16 passes")
     void sixteenBytesIsTheBoundary() {
         // Measured against the provider, not chosen: at 15 bytes its JWT library refuses to
-        // sign, at 16 the request reaches the network. RFC 7518 section 3.2 fixes it at the
-        // HS256 hash output size.
+        // sign, at 16 the request reaches the network. The limit is the one the provider's
+        // client declares for its algorithm, 128 bits; RFC 7518 section 3.2 asks for 256.
         assertThatThrownBy(() -> factory.validate(withKey("e7c1a2b3.0123456789abcde")))
                 .isInstanceOf(ConfigValidationException.class)
                 .hasMessageContaining("secret part is 15 bytes");

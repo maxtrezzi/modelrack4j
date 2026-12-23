@@ -33,7 +33,11 @@ import java.util.Objects;
  */
 public record ReloadFailure(List<ConfigSource> sources, Exception cause) {
 
-    /** @throws NullPointerException if any component is null */
+    /**
+     * Copies {@code sources} and rejects null components.
+     *
+     * @throws NullPointerException if any component is null
+     */
     public ReloadFailure {
         sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
         Objects.requireNonNull(cause, "cause");

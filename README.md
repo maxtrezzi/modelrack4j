@@ -32,7 +32,8 @@ through `provider = openai` and a `base-url`, with no key unless the server asks
 [Providers](#providers).
 
 That is the whole idea. A block can also carry [values of your own](#values-of-your-own), and
-then the registry hands them back as a type you define. [Quick start](#quick-start) has the
+**your code can put [rules on what the files may set](#key-rules) whenever there is a
+configuration value you do not want changed from a file**. [Quick start](#quick-start) has the
 dependencies and the full schema.
 
 > **Unofficial and independent.** modelrack4j is not affiliated with, endorsed by, or part
@@ -42,8 +43,15 @@ dependencies and the full schema.
 📖 **[The manual](docs/manual/README.md)** — a [tutorial](docs/manual/part-1-tutorial.md) that
 starts from nothing, and a [reference](docs/manual/part-2-reference.md) for everything else.
 
-**Status: `0.4.0`, on Maven Central.** The API is 0.x and may still
+**Status: `0.5.0`, on Maven Central.** The API is 0.x and may still
 change in a minor release; see [CHANGELOG.md](CHANGELOG.md).
+
+> **Two parts of this page are ahead of the release.** They arrive in `0.6.0`, which is not
+> published yet, and they are not in `0.5.0`:
+>
+> - [Key rules](#key-rules) — `KeyPolicy`, `policyEffects()` and the `KeyRules` example;
+> - in [What the watcher handles](#what-the-watcher-handles), the row about a watched directory
+>   that is replaced, or a link to it that is switched.
 
 ---
 
@@ -95,7 +103,7 @@ Both Java blocks end on the same `ChatModel`, and whatever your application does
 afterwards is unchanged. What moved is the choosing: those five values now live in the file,
 and the code names only `SL`.
 
-Four things follow, and they are the whole library:
+Five things follow, and they are the whole library:
 
 1. **The provider becomes configuration.** `provider = anthropic` → `provider = openai` is an
    edit, not a release. Nothing in your code selects a provider, and nothing needs to know
@@ -119,7 +127,12 @@ Four things follow, and they are the whole library:
    is why the examples above, registering none, are plain `var`. See
    [Values of your own](#values-of-your-own).
 
-One more thing makes all four safe to rely on: **mistakes fail when the file loads, not at
+5. **Your code can limit what a file may set.** Some values belong to the application: a
+   `temperature` that the model refuses, or request logging that must stay off in production. A
+   rule in Java refuses such a key, ignores it, forces its value or gives it a default, and no
+   file can change the rule. See [Key rules](#key-rules).
+
+One more thing makes all five safe to rely on: **mistakes fail when the file loads, not at
 the first request.** Providers differ in what they can actually do — of the six here, only
 OpenAI and Mistral moderate, and token counting is local, remote or absent depending
 on the provider — so the configuration is validated against the provider's real capabilities.
@@ -186,17 +199,17 @@ each one registers itself through `ServiceLoader`. The module for `provider = x`
 <dependency>
   <groupId>io.github.maxtrezzi</groupId>
   <artifactId>modelrack4j-core</artifactId>
-  <version>0.4.0</version>
+  <version>0.5.0</version>
 </dependency>
 <dependency>
   <groupId>io.github.maxtrezzi</groupId>
   <artifactId>modelrack4j-provider-anthropic</artifactId>
-  <version>0.4.0</version>
+  <version>0.5.0</version>
 </dependency>
 <dependency>
   <groupId>io.github.maxtrezzi</groupId>
   <artifactId>modelrack4j-provider-openai</artifactId>
-  <version>0.4.0</version>
+  <version>0.5.0</version>
 </dependency>
 ```
 
@@ -208,7 +221,7 @@ Or import the BOM once and drop the versions:
     <dependency>
       <groupId>io.github.maxtrezzi</groupId>
       <artifactId>modelrack4j-bom</artifactId>
-      <version>0.4.0</version>
+      <version>0.5.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -216,8 +229,7 @@ Or import the BOM once and drop the versions:
 </dependencyManagement>
 ```
 
-Requires **Java 17+**. `0.4.0` is built against **LangChain4j 1.22.0**; the next release moves
-to 1.25.0, as the [CHANGELOG](CHANGELOG.md) explains.
+Requires **Java 17+**. Built against **LangChain4j 1.25.0**.
 
 ### 2. Write the configuration
 
@@ -306,6 +318,7 @@ try (var registry = LlmRegistry.builder()
 | `moderationModel()` | `Optional<ModerationModel>` | `moderation.enabled = true` |
 | `chatMemoryProvider()` | `Optional<ChatMemoryProvider>` | a `memory` block is configured |
 | `customProperties()` | `T` | a handler is registered; `null` otherwise |
+| `policyEffects()` | `List<PolicyEffect>` | always; empty when no [key rule](#key-rules) changed the block |
 
 **The type parameter.** `LlmRegistry`, `LlmBundle` and `LlmSnapshot` all carry one, and it
 holds whatever your handler makes of a block's [`custom-properties`](#values-of-your-own).
@@ -343,7 +356,7 @@ special.
 
 ### Runnable examples
 
-Seven, in [`modelrack4j-examples`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples).
+Eight, in [`modelrack4j-examples`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples).
 Each one demonstrates a single claim from [Why](#why) rather than the library in general:
 
 | Example | Shows | Cost |
@@ -351,10 +364,11 @@ Each one demonstrates a single claim from [Why](#why) rather than the library in
 | [`AtomicSnapshot`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/AtomicSnapshot.java) | A single save changes two models at once, while four threads keep reading both; reading through `snapshot()` never catches a mix of old and new, reading through two `get()` calls can, though a single run often catches none | **free, no API key** |
 | [`DatabaseSource`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/DatabaseSource.java) | Configuration held in memory instead of a file, standing in for a database row, driven by the application: all four answers `reload()` can give, then the same rejected change through `store()`, which refuses it before the row is written | **free, no API key** |
 | [`CustomProperties`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/CustomProperties.java) | Values the application owns, carried inside the block they belong to and checked by the application's own rules **inside** the reload: a good edit applied, one the rules reject leaving the whole previous configuration live, and the same change through `store()` refused before the layer is written | **free, no API key** |
+| [`KeyRules`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/KeyRules.java) | Rules the application declares in code about what its files may set: `temperature` refused on `claude-sonnet-5*`, ignored on one block, `log-requests` forced off, a timeout and a memory given by default, all visible in `policyEffects()`; an edit that breaks a rule refused by the reload, with the file and line, and the previous configuration left live | **free, no API key** |
 | [`LocalDevelopment`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/LocalDevelopment.java) | One production file on OpenAI, unchanged, and a development file above it that moves the same model to a local Ollama server and removes the key; then the production file alone, which on a machine without `OPENAI_API_KEY` is refused and says why | **free, no API key**; one request to your own Ollama server, if one is running |
 | [`ProviderSwap`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/ProviderSwap.java) | The same call site answered by Anthropic, then by OpenAI, after a file edit | two requests |
 | [`ConsoleChat`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/ConsoleChat.java) | An interactive menu of every configured model; edit the file while it runs and the menu changes; `/tools` answers through an `AiServices` proxy with a `@Tool` method, rebuilt on the current bundle each turn | a conversation; **free** with [`local-models.conf`](modelrack4j-examples/src/main/resources/local-models.conf) |
-| [`ThreeModelCouncil`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/ThreeModelCouncil.java) | The scenario above: every configured model answers the questions you type, no provider branch in the code | one request per model per question; **free** with `local-models.conf` |
+| [`ThreeModelCouncil`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/ThreeModelCouncil.java) | Several models used together: every configured model answers the questions you type, no provider branch in the code | one request per model per question; **free** with `local-models.conf` |
 
 **No key at all?** Start Ollama, pull a model (`ollama pull llama3.2`), and give ConsoleChat or
 ThreeModelCouncil the file of local models. It has two blocks for the same server: one through
@@ -374,7 +388,7 @@ Start with `AtomicSnapshot` if you want to see the least obvious guarantee at no
 ```
 
 One script per example — `run-atomic.sh`, `run-database.sh`, `run-properties.sh`,
-`run-local.sh`, `run-swap.sh`, `run-chat.sh`, `run-council.sh` — each with a `--help` that says
+`run-rules.sh`, `run-local.sh`, `run-swap.sh`, `run-chat.sh`, `run-council.sh` — each with a `--help` that says
 what it shows and what it costs. They install the project first if they have to, because `exec:java` resolves `modelrack4j-core`
 from `~/.m2` rather than from the reactor. There are no `.bat` counterparts: on Windows,
 run the command `--help` prints.
@@ -419,7 +433,7 @@ are secondary.
 
 If you use a DI container, inject the **registry**, not a `ChatModel`.
 
-**The same trap, one step out:** if you keep state of your own indexed by configuration name —
+**The same mistake with your own data:** if you keep state of your own indexed by configuration name —
 a chat history, a cache, a session — remember that a `store()` fires no listener. The caller
 made the change and is handed the result, so clean-up written only inside `onReload` runs for a
 file edit and not for your own editor: the name disappears, its state does not, and reusing the
@@ -529,6 +543,59 @@ can never leave a new prompt template beside an old model.
 from, so a misspelled `temperatur` is caught rather than silently ignored. Anything inside
 `custom-properties` is yours, and is never checked.
 
+### Key rules
+
+Moving model settings into a file makes them easy to change, but some settings still belong to
+the application because the wrong value breaks it or violates a rule it cannot relax: a model
+that rejects a non-default `temperature` at the first request, a production requirement that
+request logging stays off because prompts carry user data, or a block whose prompt design fixes
+its sampling settings.
+
+Declare those constraints in Java with a `KeyPolicy` and pass it to the builder:
+
+```java
+KeyPolicy policy = KeyPolicy.builder()
+        .forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())
+        .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(false))
+        .forBlock("SUPPORT", ConfigKey.TEMPERATURE, KeyRule.ignore())
+        .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofSeconds(30)))
+        .build();
+
+var registry = LlmRegistry.builder()
+        .configFiles(List.of(Path.of("llm.conf")))
+        .keyPolicy(policy)
+        .build();
+```
+
+Each rule picks a scope (`forAll`, `forProvider`, `forBlock` or `forModel` with `*`), a key from
+`ConfigKey`, and one of four actions:
+
+- **`reject()`** — a block that sets the key fails to load, naming the key, the file and line,
+  and the rule. On a reload or a `store()`, the bad text is refused and the previous
+  configuration stays live.
+- **`ignore()`** — the key is removed from the block, so the library's default or the provider's
+  own value applies, and a `WARN` is logged.
+- **`force(value)`** — the key always has that value, whatever the file writes. If the file
+  wrote a different value, a `WARN` is logged — including on a reload where nothing live changed.
+- **`defaultTo(value)`** — the application's value applies when the file does not set the key,
+  ahead of the library's own defaults (such as `timeout = 60s`).
+
+Rules live only in code — a configuration file cannot declare, change or remove them, which is
+what protects the application from its file. They run on each block as the layers wrote it,
+before the library's defaults are added, and forced and default values go through the same
+validation as written ones.
+
+**The order matters: for each key, the first rule that covers the block decides.** Put the
+narrower rule before the wider one. A rule that can never apply, because an earlier rule on the
+same key covers every block or has the same scope, is refused with an
+`IllegalArgumentException` when you add it.
+
+What the rules changed on each block is visible on the bundle through `bundle.policyEffects()`
+(`IGNORED`, `FORCED` or `DEFAULTED`, without the value). Run `./run-rules.sh` to see all
+four actions offline with no API key, and see
+[Key rules](docs/manual/part-2-reference.md#key-rules) in the reference for every key, scope and
+redaction rule.
+
 ### Layering
 
 Files are listed **lowest precedence first**; the last one wins on conflict.
@@ -559,16 +626,12 @@ llm {
 }
 ```
 
-That works, and the detail is load-bearing: all layers are **merged first and resolved
-exactly once**. `${ANTHROPIC_API_KEY}` in the lower layer is never resolved, because the
-higher layer cleared that key with `null` before resolution ran. If instead you resolve each file as
-you parse it — the obvious implementation — this fails, because the substitution is
-evaluated while the overriding layer is still invisible. It has its own regression suite.
+That works because all layers are **merged first and resolved exactly once**.
+`${ANTHROPIC_API_KEY}` in the lower layer is never resolved, because the higher layer cleared
+that key with `null` before resolution ran.
 
 Substitutions also see the merged result, so a lower layer may refer to a key only a higher
 layer defines.
-
----
 
 ### Layers that are not files
 
@@ -608,11 +671,13 @@ the previous configuration comes back and the call throws. A store raises no rel
 the caller already knows what changed, and is given it as the return value. The target has to
 be a `WritableConfigSource`, which is the interface above plus a `write(String)` method;
 `ConfigSource.ofWritableFile(path)` gives you one for a file, and `registry.writableSources()`
-hands back the layers you may write, so code that is handed only the registry can find the
-target instead of having the reference threaded through to it. Where more than one writer is
+hands back the layers you may write, so code that receives only the registry can find the
+target by itself. Where more than one writer is
 possible, `storeIfUnchanged(layer, base, newText)`
 refuses instead of erasing somebody else's change. See
 [Storing a layer back](docs/manual/part-2-reference.md#storing-a-layer-back).
+
+---
 
 ## Hot reload
 
@@ -657,7 +722,8 @@ registry.onReloadFailure(failure ->
 - **One callback per reload, never one per name.** Two callbacks would let an application
   observe a new `SL` beside an old `SH`, which is a correctness hazard for multi-model flows.
 - **Unchanged blocks keep the same object.** The diff is record equality on the parsed
-  config, so editing `SL` rebuilds `SL` and hands back the identical `SH` instance.
+  config and on any key-rule effects, so editing `SL` rebuilds `SL` and hands back the identical
+  `SH` instance.
 - **A callback means something changed.** A save that resolves to an identical snapshot
   swaps nothing and notifies nobody. It is not a heartbeat.
 - **A listener that throws cannot break reloading.** Exceptions are caught and logged; the
@@ -676,8 +742,8 @@ Core logs through **`slf4j-api`** and ships no binding — add your own (Logback
 whatever you already use), or SLF4J prints its no-provider notice and everything below is
 discarded.
 
-These are logged on whichever thread caused them — the watcher's, or your own call to
-`reload()` or `store()`:
+These are logged on the thread that caused them — the watcher's, or the one that called
+`reload()`:
 
 - **A rejected reload**, at `WARN` from `io.github.maxtrezzi.modelrack4j.LlmRegistry`, with
   the cause. Your `onReloadFailure` listeners are told as well, and a rejection that came
@@ -689,8 +755,11 @@ These are logged on whichever thread caused them — the watcher's, or your own 
   unaffected. Nothing else reports this: the exception is caught so that one bad listener
   cannot stop the others.
 
+A `store()` that is refused does neither: it logs no rejection and calls no listener. It throws,
+and its caller has the exception.
+
 The reference has [the full table](docs/manual/part-2-reference.md#logging), including what
-writing a layer back logs.
+[key rules](#key-rules) and writing a layer back log.
 
 Successful reloads are not logged. If you want that, register `onReload` and log what it
 gives you.
@@ -704,6 +773,9 @@ gives you.
 | A burst of events from one save | ✅ collapsed by the debounce |
 | Kubernetes ConfigMap symlink swap | ✅ the symlink's own directory is watched, and no event in that swap is named after your config file |
 | A watched directory deleted and recreated | ✅ re-registered, retried once a second |
+| A watched directory renamed away and replaced, or a symbolic link on the way to it that is switched to another directory | ✅ noticed by a check that runs once a second |
+| Your configured file is a symbolic link into **another** directory, and you edit the file it points at | ❌ no event reaches the watched directory: replace the link, or configure the real path |
+| On Windows, a watched directory renamed away and replaced | ❌ Java gets no identifier for a directory there, so the replacement is not noticed |
 
 ### Latency
 
@@ -799,11 +871,14 @@ blocks above, ready for `./run-chat.sh`.
 
 Three provider notes worth knowing before you hit them:
 
-- **Moderation is ignored on the `AiServices` streaming path.** That is upstream LangChain4j
-  behaviour ([#2779](https://github.com/langchain4j/langchain4j/issues/2779)), not something
-  this library can fix — it only builds the objects. If you configure `streaming = true`
-  together with `moderation.enabled = true` and then wire the bundle into `AiServices`,
-  moderation will not run on that path.
+- **Moderation blocks nothing on the `AiServices` streaming path.** With `streaming = true`,
+  `moderation.enabled = true` and an AiService method marked `@Moderate`, LangChain4j 1.25.0
+  sends the user's text to the moderation model and then ignores the answer, so a flagged
+  message is still answered. This library only builds the objects, so it cannot change that, and
+  LangChain4j closed the report as *not planned*
+  ([#2779](https://github.com/langchain4j/langchain4j/issues/2779)). To moderate a streamed
+  chat, call `bundle.moderationModel()` yourself before you send the message, as `ConsoleChat`
+  does.
 - **GLM has no whole-call timeout.** Its client's `callTimeout` and `writeTimeout` are
   deprecated and marked for removal upstream, so the schema's single `timeout` is applied to
   connect and read only.
@@ -909,8 +984,8 @@ arrives through an AiService whose `@Tool` method was called on the way.
 
 Two things to know about this path. RAG needs one object the library does not configure — an
 `EmbeddingModel`, which is not in v1: build it yourself and pass it to your retriever, while
-the chat model still comes from the bundle. And LangChain4j ignores moderation on the
-`AiServices` streaming path — see [Providers](#providers).
+the chat model still comes from the bundle. And on the `AiServices` streaming path LangChain4j
+ignores what the moderation model answers — see [Notes](#notes).
 
 ---
 
@@ -954,10 +1029,13 @@ CI runs JDK 17 (the floor), 21 and 25.
 
 - **[`docs/manual/`](docs/manual/README.md)** — the manual: a tutorial built on the runnable
   examples, then a reference for the schema, the API, reload semantics and troubleshooting.
+- **[Javadoc](https://javadoc.io/doc/io.github.maxtrezzi/modelrack4j-core)** — of the published
+  releases, on javadoc.io.
 - **[`docs/adr/`](docs/adr/README.md)** — why the library is shaped this way. Every design
   constraint above has an ADR behind it with the alternatives that were rejected.
 - **[`docs/tasks/`](docs/tasks/README.md)** — what is done and what is next.
 - **[CHANGELOG.md](CHANGELOG.md)** — Keep a Changelog, SemVer, 0.x until the API settles.
+- **[SECURITY.md](SECURITY.md)** — how to report a vulnerability.
 
 ## License
 

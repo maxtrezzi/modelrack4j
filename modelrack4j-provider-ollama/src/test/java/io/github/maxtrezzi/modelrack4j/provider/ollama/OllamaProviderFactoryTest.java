@@ -157,6 +157,37 @@ class OllamaProviderFactoryTest {
     }
 
     @Test
+    @DisplayName("direct calls without a base-url fail with IllegalArgumentException")
+    void directCallWithoutBaseUrlThrows() {
+        LlmConfig withoutBaseUrl = new LlmConfig("LOCAL", Optional.empty(), "ollama",
+                Optional.empty(), Optional.empty(), MODEL, Optional.empty(),
+                Duration.ofSeconds(60), false, false, false, Optional.empty(), false, "{}");
+
+        assertThatThrownBy(() -> factory.createChatModel(withoutBaseUrl))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("llm.LOCAL has no base-url, and provider 'ollama' requires one");
+        assertThatThrownBy(() -> factory.createStreamingChatModel(withoutBaseUrl))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("llm.LOCAL has no base-url, and provider 'ollama' requires one");
+    }
+
+    @Test
+    @DisplayName("an ordinary configuration passes validation")
+    void ordinaryConfigurationValidates() {
+        factory.validate(config(Optional.of(0.3), ADDRESS));
+    }
+
+    @Test
+    @DisplayName("streaming is available; moderation and token counting are not")
+    void capabilitiesMatchTheMatrix() {
+        LlmConfig config = config(Optional.of(0.3), ADDRESS);
+
+        assertThat(factory.createStreamingChatModel(config)).isPresent();
+        assertThat(factory.createModerationModel(config)).isEmpty();
+        assertThat(factory.createTokenCountEstimator(config)).isEmpty();
+    }
+
+    @Test
     @DisplayName("a block that sets api-key is refused, because Ollama would ignore it")
     void aKeyIsRefused() {
         assertThatThrownBy(() -> registryFrom("""

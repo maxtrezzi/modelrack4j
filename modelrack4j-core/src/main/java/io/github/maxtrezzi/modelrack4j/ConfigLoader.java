@@ -38,16 +38,27 @@ final class ConfigLoader {
     }
 
     /**
+     * The merged layers, before and after substitutions are resolved.
+     *
+     * @param written the layers merged but not resolved, where a value written as
+     *     {@code ${VAR}} still has the file and line it was written at. Used only for that:
+     *     every value is read from {@code resolved}
+     * @param resolved the same configuration, resolved
+     */
+    record Merged(Config written, Config resolved) {
+    }
+
+    /**
      * Parses every layer, merges them, and resolves the result exactly once.
      *
      * @param layers the layers, lowest precedence first
-     * @return the merged and resolved configuration
+     * @return the merged configuration, as written and resolved
      * @throws ConfigValidationException if a source cannot be parsed, or a mandatory
      *     substitution is unresolved after merging
      * @throws ConfigAccessException if a source cannot be reached at all — a file that is
      *     missing or unreadable, a source whose {@code text()} threw
      */
-    static Config load(List<Layer> layers) {
+    static Merged load(List<Layer> layers) {
         Objects.requireNonNull(layers, "layers");
         if (layers.isEmpty()) {
             throw new ConfigValidationException("At least one configuration source is required");
@@ -93,7 +104,7 @@ final class ConfigLoader {
             // Exactly once, on the merged result. Default resolve options fall back to
             // environment variables, so ${API_KEY} reads the environment and fails loudly
             // when unset, which is what mandatory substitution is for.
-            return merged.resolve();
+            return new Merged(merged, merged.resolve());
         } catch (ConfigException.UnresolvedSubstitution e) {
             throw new ConfigValidationException(
                     "A mandatory substitution is unresolved after merging all layers."

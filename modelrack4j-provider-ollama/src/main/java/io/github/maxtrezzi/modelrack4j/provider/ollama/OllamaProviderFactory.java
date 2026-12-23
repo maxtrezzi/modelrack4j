@@ -44,6 +44,10 @@ public final class OllamaProviderFactory implements ProviderFactory {
     /** The value that selects this factory in a block's {@code provider} key. */
     public static final String PROVIDER_ID = "ollama";
 
+    /** Creates an Ollama provider factory. Used by {@link java.util.ServiceLoader}. */
+    public OllamaProviderFactory() {
+    }
+
     @Override
     public String providerId() {
         return PROVIDER_ID;

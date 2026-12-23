@@ -3,21 +3,46 @@
 What every key means, what every method promises, and what the library does when things go
 wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come back to.
 
+> **Parts of this page are ahead of the release.** [Key rules](#key-rules) — `KeyPolicy`,
+> `policyEffects()` and the `KeyRules` example — and the `0.6.0` API additions (`find()`,
+> `LlmRegistry.contains()`, varargs `configFiles(...)` / `sources(...)`,
+> `withoutCustomPropertiesHandler()`, `ListenerRegistration`, `LlmConfig.builder()` /
+> `toBuilder()`, and `ModelrackException`) arrive in `0.6.0`, which is not published yet. They
+> are not in `0.5.0`.
+>
+> Some behaviour described here is new in `0.6.0` too. The four differences that matter most:
+>
+> - **`0.5.0` prints the whole text of a `ConfigSource.of(id, text)` layer**, credentials
+>   included, when you print the source or a `ReloadFailure`. `0.6.0` hides it.
+> - In `0.5.0` a watched directory that is renamed away and replaced ends hot reload, with nothing
+>   in the log, and so does an interrupt of the watcher's thread.
+> - `0.5.0` reports a misspelled key only after some other mistakes in the block are corrected.
+> - `0.5.0` accepts HOCON text for an `app.json` or an `app.properties` in `store()`.
+>
+> The [CHANGELOG](../../CHANGELOG.md) has the full list, under *0.6.0*.
+
 **Contents**
 
 | | |
 |---|---|
-| [Concepts](#concepts) | five words used precisely |
+| [Concepts](#concepts) | six terms, used precisely |
 | [Dependencies](#dependencies) | what to put in your POM |
-| [Examples](#examples) | seven runnable programs, one claim each |
+| [Examples](#examples) | eight runnable programs, one claim each |
 | [Configuration](#configuration) | file format, layering, every key |
 | [Memory](#memory) | the two variants and the cost rule |
-| [Java API](#java-api) | builder, registry, records, exceptions |
+| [Values of your own](#values-of-your-own) | `custom-properties`, as text or as an object of yours |
+| [Java API](#java-api) | [builder](#building-a-registry), [registry](#using-it), [records](#records), [exceptions](#exceptions) |
+| [Listeners on the models](#listeners-on-the-models) | logging and metrics on every model the registry builds |
+| [Key rules](#key-rules) | what a file may set, decided in your code |
+| [Configuration that is not a file](#configuration-that-is-not-a-file) | a database row, a configuration service, and [`reload()`](#asking-for-a-reload) |
+| [Storing a layer back](#storing-a-layer-back) | `store()`, and [more than one writer](#more-than-one-writer) |
+| [One lookup, or several that must agree](#one-lookup-or-several-that-must-agree) | `get()` and `snapshot()` |
 | [Reload semantics](#reload-semantics) | exactly what is guaranteed |
 | [The watcher](#the-watcher) | what it sees, and how fast |
 | [Logging](#logging) | what is reported where |
 | [Providers](#providers) | the capability matrix, local models through Ollama or any OpenAI-compatible server, and adding your own |
 | [Threading and lifecycle](#threading-and-lifecycle) | threads, closing, in-flight requests |
+| [What you still write yourself](#what-you-still-write-yourself) | `AiServices`, tools and RAG on top of a bundle |
 | [Out of scope](#out-of-scope) | what this will never do |
 | [Troubleshooting](#troubleshooting) | symptom, cause, fix |
 | [Versioning](#versioning) | what 0.x means here |
@@ -29,7 +54,7 @@ wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come bac
 | Term | Meaning |
 |---|---|
 | **Name** | A key under `llm` in the configuration — `SL`, `CR`, `summariser-eu`. You invent it, your code asks for it, and it is the registry's only key. Two names may use the same provider and the same model, differing only in parameters. |
-| **Bundle** | Everything built from one name: a `ChatModel`, and optionally a `StreamingChatModel`, a `ModerationModel` and a `ChatMemoryProvider`. It also carries that block's `custom-properties`, as text and — if you registered a handler — as an object of yours. Immutable. |
+| **Bundle** | Everything built from one name: a `ChatModel`, and optionally a `StreamingChatModel`, a `ModerationModel` and a `ChatMemoryProvider`. It also carries that block's `custom-properties`, as text and — if you registered a handler — as an object of yours, and what any [key rules](#key-rules) changed (`policyEffects()`). Immutable. |
 | **Snapshot** | The complete map of name to bundle at one instant. There is exactly one live snapshot, and a reload replaces it wholesale. |
 | **Layer** | One piece of configuration text, given as a `ConfigSource`. Usually a file, but it can be a row in a database or anything else that produces text. Layers merge into one snapshot; they do not each produce their own. |
 | **Notifier** | What tells the registry that a layer changed, as a `ChangeNotifier`. Files get one built in; a layer nothing can watch has none, and the application calls `reload()` instead. |
@@ -41,7 +66,7 @@ wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come bac
 
 **Java 17 or newer.** Built and tested on 17, 21 and 25.
 
-**On Maven Central** since `0.1.0`; the current release is `0.4.0`. Import the BOM once, then
+**On Maven Central** since `0.1.0`; the current release is `0.5.0`. Import the BOM once, then
 declare artifacts without versions:
 
 ```xml
@@ -50,7 +75,7 @@ declare artifacts without versions:
     <dependency>
       <groupId>io.github.maxtrezzi</groupId>
       <artifactId>modelrack4j-bom</artifactId>
-      <version>0.4.0</version>
+      <version>0.5.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -108,10 +133,11 @@ claim rather than the library in general.
 
 | Example | Demonstrates | Needs |
 |---|---|---|
-| `AtomicSnapshot` | [Snapshot-wide atomicity](#reload-semantics): a single save changes two models at once, while four threads keep reading both — once via two separate `get()` calls, once via one `snapshot()` shared for both lookups. A `get()` pair can occasionally catch one model already updated and the other not (a torn read); a `snapshot()` pair never can, because both lookups read the same frozen snapshot. The counter is real, not decorative: sabotaging the swap to publish one model 5 ms early makes the `get()` count jump to tens of thousands. | **nothing** — reads configuration only, sends no request |
-| `DatabaseSource` | [Configuration that is not a file](#configuration-that-is-not-a-file): a layer held in memory, standing in for a database row, driven entirely by the application. It shows all four answers `reload()` can give — a name added, a name updated, nothing changed, and a rejected reload that leaves the previous configuration live — and then the same rejected change offered through [`store()`](#storing-a-layer-back) instead, which refuses it before the row is written rather than after. | **nothing** — sends no request |
-| `CustomProperties` | [Values of your own](#values-of-your-own): a block's `custom-properties` turned into the application's own object by a handler that runs *inside* the reload. A good edit is applied and rebuilds only the block that changed; an edit the application's own rules reject leaves the whole previous configuration live, and the layer holding the text it wrote before asking; the same change through [`store()`](#storing-a-layer-back) is refused before anything is written. | **nothing** — sends no request |
-| `LocalDevelopment` | [Layering](#layering) with [`base-url`](#local-models-and-openai-compatible-servers-base-url): `production.conf` names OpenAI and reads `${OPENAI_API_KEY}`; `development.conf`, listed after it, switches the same block to `provider = ollama`, sets the address and clears the key with `api-key = null`. Because layers are merged before anything is resolved, the unset variable is never read. Loaded alone, the production file is refused on a machine without the variable, which is why the development file exists. | **nothing** — its one request goes to your own Ollama server (`OLLAMA_BASE_URL`, default `http://localhost:11434`; `OLLAMA_MODEL`, default `llama3.2`), and without one it says so and carries on |
+| `AtomicSnapshot` | [Snapshot-wide atomicity](#reload-semantics). A single save changes two models at once, while four threads keep reading both. Two separate `get()` calls sometimes return one model already updated and the other not; two lookups on one `snapshot()` never do. | **nothing** — reads configuration only, sends no request |
+| `DatabaseSource` | [Configuration that is not a file](#configuration-that-is-not-a-file). A layer held in memory stands in for a database row. It shows the four answers of `reload()`: a name added, a name updated, nothing changed, and a rejection. Then [`store()`](#storing-a-layer-back) refuses the same bad text before the row is written. | **nothing** — sends no request |
+| `CustomProperties` | [Values of your own](#values-of-your-own). A handler turns a block's `custom-properties` into the application's own object, *inside* the reload. A good edit rebuilds only its block; an edit the application's rules reject changes nothing; and [`store()`](#storing-a-layer-back) refuses that edit before writing it. | **nothing** — sends no request |
+| `KeyRules` | [Key rules](#key-rules). All four actions on two blocks, with `policyEffects()` printed for each. An edit that breaks a `reject` rule is refused, with the file and line. An edit that only removes an ignored value changes no model, but the reload still reports the block, because its effects changed. | **nothing** — sends no request. Run without `mvn -q` to see the `WARN` lines too |
+| `LocalDevelopment` | [Layering](#layering) with [`base-url`](#local-models-and-openai-compatible-servers-base-url). `production.conf` names OpenAI and reads `${OPENAI_API_KEY}`; `development.conf`, listed after it, moves the block to Ollama and clears the key. The unset variable is then never read. The production file alone is refused on a machine without the variable. | **nothing** — its one request goes to your own Ollama server (`OLLAMA_BASE_URL`, default `http://localhost:11434`; `OLLAMA_MODEL`, default `llama3.2`), and without one it says so and carries on |
 | `ProviderSwap` | The provider as configuration: the same method, called twice around a file edit, answered by `AnthropicChatModel` and then `OpenAiChatModel`. The method names no provider and has no branch. | `ANTHROPIC_API_KEY` + `OPENAI_API_KEY`, two requests |
 | `ConsoleChat` | Everything interactively: a menu of configured models, streaming where configured, moderation on input where configured, memory across turns, and reload while you watch. `/tools` switches the answering path to an `AiServices` proxy with a `@Tool` method — see [What you still write yourself](#what-you-still-write-yourself) — built on the bundle that turn fetched. | `ANTHROPIC_API_KEY` + `OPENAI_API_KEY` with the shipped `examples.conf`, which configures both providers; **nothing** with the shipped `local-models.conf`, which reaches a local Ollama server through `provider = ollama` and through `provider = openai` with a `base-url` |
 | `ThreeModelCouncil` | The multi-model scenario: three names, the questions you type, capabilities read from the bundle, all read from one `snapshot()` per round so the members answer under the same configuration. A model that fails does not end the round: its exception is printed beside the others — a different type per provider, as [Exceptions](#exceptions) describes — and the round says how many answered. | two provider keys and three requests per question with `examples.conf`; **nothing** with `local-models.conf`, one request per local model |
@@ -128,7 +154,7 @@ mvn -q -pl modelrack4j-examples exec:java \
 
 `./run-atomic.sh` from the repository root does the same thing, and installs first if it has
 to. There is one script per example — `run-atomic.sh`, `run-database.sh`,
-`run-properties.sh`, `run-local.sh`, `run-swap.sh`, `run-chat.sh`, `run-council.sh` — and
+`run-properties.sh`, `run-rules.sh`, `run-local.sh`, `run-swap.sh`, `run-chat.sh`, `run-council.sh` — and
 each `--help` gives what that example shows, what it
 costs, which keys it needs and the plain `mvn` command to use on Windows, since there are no
 `.bat` counterparts.
@@ -193,6 +219,8 @@ section, which this library carries without reading.
 ```
 
 It applies at every depth, so a misspelling inside `memory` is named as `memory.max-mesages`.
+When the block has another mistake too, such as a missing `model-name` or `timeout = soon`, the
+unknown keys are reported first, because a misspelling is often the cause of the other error.
 A key a higher layer clears with `= null` is not reported, and neither is anything inside
 `custom-properties`.
 
@@ -225,14 +253,12 @@ Files are given **lowest precedence first**; the last one wins on conflict.
 ```
 
 Every layer is parsed **without resolution**, merged, and resolved **exactly once** at the
-end. Three consequences, all load-bearing:
+end. Two things follow:
 
 1. A `${VAR}` in a lower layer that a higher layer replaces is never evaluated. You can ship a
    baseline demanding `${ANTHROPIC_API_KEY}` and override that key entirely on a machine where
    the variable does not exist.
 2. A substitution can refer to a key that only a higher layer defines.
-3. Resolving each file as you parse it — the natural-looking implementation — breaks both. It
-   has its own regression suite for that reason.
 
 Substitutions fall back to environment variables, so `${VAR}` reads the environment and fails
 loudly when unset. `${?VAR}` is the optional form: when the variable is unset, the key is left
@@ -451,37 +477,54 @@ has to assume a property may be a credential, exactly as it does for `api-key`.
 
 ```java
 var registry = LlmRegistry.builder()
-        .configFiles(List.of(path, higherPrecedencePath))   // required, lowest first
-        .watch(true)                                        // default false
-        .debounce(Duration.ofMillis(300))                   // default 300 ms
+        .configFiles(path, higherPrecedencePath)   // required, lowest first
+        .watch(true)                               // default false
+        .debounce(Duration.ofMillis(300))          // default 300 ms
         .build();
 ```
 
 | Method | Contract |
 |---|---|
-| `configFiles(List<Path>)` | The layers, as files, lowest precedence first. At least one. |
-| `sources(List<ConfigSource>)` | The layers, from anywhere: see *[Configuration that is not a file](#configuration-that-is-not-a-file)*. Replaces `configFiles`; the last of the two calls wins. |
+| `configFiles(List<Path>)` / `configFiles(Path...)` | The layers, as files, lowest precedence first. At least one. Rejects a `null` list/array or any `null` element with `NullPointerException`. |
+| `sources(List<ConfigSource>)` / `sources(ConfigSource...)` | The layers, from anywhere: see *[Configuration that is not a file](#configuration-that-is-not-a-file)*. Replaces `configFiles`; the last of the two calls wins. Rejects a `null` list/array or any `null` element with `NullPointerException`. |
 | `watch(boolean)` | Off by default. On, the registry starts one daemon thread and watches the layers that are files, whichever of the two methods above supplied them. Layers that are not files are ignored; at least one must be a file. |
-| `notifier(ChangeNotifier)` | Something of your own that tells the registry when the configuration changed. Cannot be combined with `watch(true)`. |
-| `debounce(Duration)` | How long the files must be quiet before a reload runs. Must be positive. |
-| `customPropertiesHandler(...)` | Turns each block's `custom-properties` into an object of yours, and fixes the registry's type: see *[Values of your own](#values-of-your-own)*. Optional; without it the registry is an `LlmRegistry<Void>`. |
+| `notifier(ChangeNotifier)` | Something of your own that tells the registry when the configuration changed. Cannot be combined with `watch(true)`. The registry closes it in `close()`, and a `build()` that fails closes it too. |
+| `debounce(Duration)` | How long the files must be quiet before a reload runs. Must be positive and fit in a nanosecond `long` (`<= Long.MAX_VALUE` ns), or `IllegalArgumentException` is thrown. |
+| `customPropertiesHandler(...)` | Turns each block's `custom-properties` into an object of yours, and fixes the registry's type: see *[Values of your own](#values-of-your-own)*. Rejects `null` with `NullPointerException`, returns a new `Builder<U>` copying all other settings, and leaves the previous builder unchanged. Optional; without it the registry is an `LlmRegistry<Void>`. |
+| `withoutCustomPropertiesHandler()` | Clears any registered `CustomPropertiesHandler` and returns a new `Builder<Void>` copying all other settings, leaving the previous builder unchanged. |
 | `chatModelListeners(...)` | Gives each configuration's chat model and streaming chat model their `ChatModelListener`s: see *[Listeners on the models](#listeners-on-the-models)*. Optional. |
 | `moderationModelListeners(...)` | The same for the moderation model, which takes a `ModerationModelListener`. Optional. |
-| `build()` | Parses, validates and builds everything, then starts the notifier if there is one. Throws `ConfigValidationException` if no layer was given, two layers share an id, any block is invalid, a block carries a key the schema does not know, a configuration is set to `null`, a listener function fails, a provider does not attach the listeners, or `watch(true)` was set and no layer is a file. A configuration that defines no names is **not** an error; `ConfigAccessException` if a layer cannot be read; `UncheckedIOException` if a directory cannot be watched. |
+| `keyPolicy(KeyPolicy)` | Rules, in code, on what the files may set: see *[Key rules](#key-rules)*. Optional; the default is `KeyPolicy.none()`. |
+| `build()` | Parses, validates and builds everything, then starts the notifier if there is one. What it throws is listed below. |
 
-`build()` is all-or-nothing: one bad block means no registry, not a registry missing one name.
+`build()` is all-or-nothing: one bad block means no registry, not a registry missing one name. It
+throws:
+
+- **`ConfigValidationException`** when the builder is wrong: no layer was given, two layers share an
+  id, `watch(true)` was set and no layer is a file, or `watch(true)` and `notifier(...)` were both
+  set.
+- **`ConfigValidationException`** when the configuration is wrong: a block is invalid, has a key the
+  schema does not know, or breaks a `reject` key rule; or a configuration is set to `null`.
+- **`ConfigValidationException`** when code of yours or a provider fails: a custom-properties
+  handler, a listener function, or a provider that does not attach the listeners.
+- **`ConfigAccessException`** when a layer cannot be read.
+- **`UncheckedIOException`** when a directory cannot be watched.
+
+A configuration that defines no names is **not** an error.
 
 ### Using it
 
 | Method | Returns |
 |---|---|
-| `get(String name)` | The current bundle. Throws `UnknownConfigurationException` if the name is not configured *now*. The bundle carries the models, and also `customPropertiesText()` and — when a handler was registered — `customProperties()`. |
+| `get(String name)` | The current bundle. Throws `UnknownConfigurationException` if the name is not configured *now*. The bundle carries the models, `policyEffects()`, and also `customPropertiesText()` and — when a handler was registered — `customProperties()`. |
+| `find(String name)` | `Optional<LlmBundle<T>>` for that name, or empty if it is not configured *now*. Reads the live snapshot once, so there is no race between checking presence and fetching the bundle. |
+| `contains(String name)` | Whether a bundle is bound to that name *now*. Do not guard `get()` with `contains()`: a reload can remove the name between the two calls. Use `find()` instead, or `snapshot()` for several lookups. |
 | `snapshot()` | The current generation, held still, as an `LlmSnapshot`. Every lookup on it belongs to that one generation. |
 | `names()` | The configured names, sorted. |
 | `sources()` | The layers the registry was built from, lowest precedence first, unmodifiable. The list never changes: a reload re-reads the same layers. |
-| `writableSources()` | The layers among those that can be written, in the same order — so you need not keep the reference beside the registry, and need not filter `sources()` yourself. A list rather than one value, because a registry may have any number; almost every application configures one and takes the first. Empty when none is writable. Write it through [`store()`](#storing-a-layer-back), never through its own `write(String)`. |
-| `onReload(Consumer<ReloadChange>)` | Registers a listener for successful reloads. |
-| `onReloadFailure(Consumer<ReloadFailure>)` | Registers a listener for rejected ones. |
+| `writableSources()` | The layers among those that can be written, in the same order; empty when none is. Code that receives only the registry finds the layer to write here. A registry may have several, so it is a list; almost every application has one and takes the first. Write it through [`store()`](#storing-a-layer-back), never through its own `write(String)`. |
+| `onReload(Consumer<ReloadChange>)` | Registers a listener for successful reloads and returns a `ListenerRegistration` (`AutoCloseable`, non-throwing `close()`). Call `close()` to unregister only that registration, or ignore the return value to keep it registered for the lifetime of the registry. |
+| `onReloadFailure(Consumer<ReloadFailure>)` | Registers a listener for rejected reloads and returns a `ListenerRegistration`, with the same unsubscription rules. |
 | `reload()` | Re-reads every layer now. Returns `Optional<ReloadChange>` — empty when nothing changed. Throws if the new configuration is rejected; the old one stays live. |
 | `close()` | Stops the notifier. Idempotent. A closed registry keeps serving its last snapshot. |
 
@@ -532,6 +575,94 @@ What is guaranteed:
   before 0.4.0 does not pass them on, and the configuration is refused with a message that
   says so, instead of a listener that is never called.
 
+### Key rules
+
+An application can say, in code, what its configuration files may not set, and what to use when
+they are silent. The rules are given to the builder, so a file cannot change them
+([ADR-0069](../adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md)):
+
+```java
+KeyPolicy policy = KeyPolicy.builder()
+        .forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())
+        .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(false))
+        .forBlock("SUPPORT", ConfigKey.TEMPERATURE, KeyRule.ignore())
+        .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofSeconds(30)))
+        .build();
+
+var registry = LlmRegistry.builder()
+        .configFiles(List.of(path))
+        .keyPolicy(policy)
+        .build();
+```
+
+A rule has a scope, a key and an action.
+
+| Action | If the file sets the key | If the file does not set it | Effect on the bundle |
+|---|---|---|---|
+| `reject()` | Loading fails with a `ConfigValidationException` that names the key, the file and line, and the rule | Nothing | — |
+| `ignore()` | The key is removed, and the default applies. `WARN` | Nothing | `IGNORED`, only if the file set it |
+| `force(v)` | The key gets `v`. `WARN` if the file's value was different | The key gets `v` | `FORCED`, always |
+| `defaultTo(v)` | The file's value is kept | The key gets `v`. `DEBUG` | `DEFAULTED`, only if the file did not set it |
+
+| Scope | Covers |
+|---|---|
+| `forAll(...)` | Every block. |
+| `forProvider("openai", ...)` | The blocks whose `provider` is that id. |
+| `forBlock("SUPPORT", ...)` | The block with that name. |
+| `forModel("claude-sonnet-5*", ...)` | The blocks whose `model-name` matches the glob. `*` matches any characters, and every other character matches itself. |
+
+`rule(BlockScope, ConfigKey, KeyRule)` takes a scope made with `BlockScope` directly:
+`allBlocks()`, `provider(id)`, `blockName(name)` or `modelName(glob)`, in the order of the table.
+
+**A scope that covers no block is not an error.** A reload may add the block later, so the
+library cannot tell a rule that waits for one from a misspelled name:
+`forProvider("opnai", ...)` does nothing, and nothing says so. If a rule protects something, such
+as `force(false)` on `LOG_REQUESTS`, prefer `forAll(...)`, or check `policyEffects()` on the
+bundles in a test of your application.
+
+The keys are the constants of `ConfigKey`: `TEMPERATURE` (`Double`), `TIMEOUT` (`Duration`),
+`LOG_REQUESTS`, `LOG_RESPONSES`, `STREAMING` and `MODERATION_ENABLED` (`Boolean`), `BASE_URL` and
+`API_KEY` (`String`), and `MEMORY` (`MemoryConfig`). The compiler checks the type of a value:
+`KeyRule.force("0.2")` on `TEMPERATURE` does not compile. `provider`, `model-name`,
+`description` and `custom-properties` have no constant, because a rule cannot touch them.
+
+What is guaranteed:
+
+- **The rules see the file, not the library's defaults.** They run on each block after the
+  layers are merged and before the defaults are added. So `timeout = 60s`, the library's
+  default, does not count as set by the file, and a key cleared with `= null` in a higher layer
+  is not set either.
+- **For each key, the first rule that covers the block decides.** The order is the order of the
+  builder calls. A rule that can never apply, because an earlier rule on the same key covers
+  every block or has the same scope, is refused with an `IllegalArgumentException` when it is
+  added. The builder does not compare patterns: after a rule on `claude-*`, a rule on
+  `claude-sonnet-5*` for the same key is accepted, and never applies.
+- **A rule changes what the file says, not what the library accepts.** A forced or default value
+  goes through the same validation as a written one, and the error names the rule: `force(3.0)`
+  on `TEMPERATURE` fails with `temperature must be between 0.0 and 2.0`, naming the rule. This
+  includes a value that the provider refuses only when it builds the model.
+- **The file and line are those of the key.** For `api-key = ${OPENAI_API_KEY}` the message names
+  the line where `api-key` is written, not the variable. There is one exception. When the whole block is a
+  substitution, such as `SH = ${llm.SL}`, the message says `value from …` and names the place the
+  value comes from.
+- **A forced `memory` replaces the whole block.** It does not merge with the file's block.
+- **The rules are fixed at `build()`.** Every reload and every [`store()`](#storing-a-layer-back)
+  is checked against the same policy. A text that a `reject` rule forbids is refused like any
+  invalid text, and the previous configuration stays live.
+- **What a rule changed is on the bundle.** `bundle.policyEffects()` lists a `PolicyEffect` for
+  each key, with the key and `IGNORED`, `FORCED` or `DEFAULTED`. An effect has no value. A
+  reload that changes only an effect rebuilds the bundle and reports its name as updated.
+- **The values of `api-key` and `memory` are never printed** in a log line or in an error the
+  rules write, and user-info in `base-url` (such as `user:password@`) is hidden as in
+  `LlmConfig.toString()`.
+
+The log lines are written when a bundle is built, and only once the whole snapshot is published
+(and, for a `store()`, committed). A reload that keeps a bundle writes a `WARN` only for a value
+that a rule overrides and that was not in the file at the last load. So if someone adds
+`log-requests = true` while the application runs and a rule forces `false`, `reload()` returns
+empty because nothing changed, but the log says why. While the bundle is kept, the same value is
+not reported again.
+
 ### Configuration that is not a file
 
 A layer does not have to be a file. It can be a row in a database, a value from a
@@ -557,6 +688,14 @@ var registry = LlmRegistry.builder()
 ```
 
 Files and other sources mix freely, in the same order rule: lowest precedence first.
+
+You do not always have to write the class. `ConfigSource` has three methods that give you one:
+
+| Method | Gives |
+|---|---|
+| `ConfigSource.of(String id, String text)` | A layer with a fixed text, for defaults your program builds, or for a test. The text is captured once, so a reload always finds the same one. |
+| `ConfigSource.ofFile(Path)` | A file, read again at every reload. `configFiles(...)` makes these for you. |
+| `ConfigSource.ofWritableFile(Path)` | The same, for a file your application also writes: see *[Storing a layer back](#storing-a-layer-back)*. |
 
 **`include` works in a file layer and not in the others.** HOCON's
 `include "other.conf"` looks for the file next to the one that contains the line, so it keeps
@@ -652,7 +791,7 @@ layer that is never reloaded, with no error and no log line.
 
 | Method | Contract |
 |---|---|
-| `FileChangeNotifier.of(List<Path>, Duration)` | A notifier for those files, not yet started. An empty list throws `ConfigValidationException`; a duration that is zero or negative throws `IllegalArgumentException`, as `debounce(...)` does for the same value. |
+| `FileChangeNotifier.of(List<Path>, Duration)` | A notifier for those files, not yet started. An empty list throws `ConfigValidationException`; a duration that is zero, negative, or too large to express in nanoseconds (`> Long.MAX_VALUE` ns) throws `IllegalArgumentException`, as `debounce(...)` does. |
 | `start(Runnable)` | Called once by `build()`. Starting twice, or starting one that was closed, throws `IllegalStateException` — a closed notifier is spent. |
 | `close()` | Called by `LlmRegistry.close()`. Stops the daemon thread, waiting up to five seconds for a reload it had already started. |
 
@@ -681,8 +820,7 @@ Optional<ReloadChange> change = registry.store(userLayer, newText);
 
 The example above keeps `userLayer` in a variable, which is fine when the code that builds the
 registry is the code that writes it. When it is not — a controller, an editor screen, anything
-that is handed the registry and nothing else — ask the registry instead of threading the
-reference through:
+that receives the registry and nothing else — ask the registry:
 
 ```java
 WritableConfigSource userLayer = registry.writableSources().get(0);
@@ -726,7 +864,7 @@ already live, and publishes nothing.
 
 | Method | Contract |
 |---|---|
-| `store(WritableConfigSource, String)` | Validates, applies, stores. **Returns what changed, and no listener runs** — so any state of your own keyed by configuration name must be updated from this return value as well as from `onReload`: see *[The state you keep beside the registry](#the-state-you-keep-beside-the-registry)*. Empty when the new text means what was already live — a text that only reformats is stored, and reported as no change. A text that does not validate throws `ConfigValidationException`; a layer that cannot be written throws `ConfigAccessException`, and both leave the previous configuration live. |
+| `store(WritableConfigSource, String)` | Validates, applies, stores. **Returns what changed, and no listener runs**: see *[The state you keep beside the registry](#the-state-you-keep-beside-the-registry)*. Empty when the new text means what was already live; it is stored all the same. Throws `ConfigValidationException` for a text that does not validate and `ConfigAccessException` for a layer that cannot be written; both leave the previous configuration live. |
 | `storeIfUnchanged(WritableConfigSource, String, String)` | The same, but only while the layer still holds the text passed as `expected`. Otherwise throws `StaleLayerException`, which carries the text the layer holds now. |
 | `ConfigSource.ofWritableFile(Path)` | A file layer that can also be written. It writes through a temporary file beside the file it will replace, so a reader never sees half a write — which is why the **directory** is what needs write permission, not the file. It follows a symbolic link instead of replacing it, and it keeps the permissions the file already had. |
 | `WritableConfigSource.write(String)` | What the library calls to store the text. Implement it for a layer of your own: make it one statement, make sure it stores nothing at all if it throws, and throw `ConfigAccessException` when the medium fails. |
@@ -800,12 +938,16 @@ do. Use the same string for the token and for `expected`: if you strip the trail
 before hashing but pass the original text to `storeIfUnchanged`, the two stop describing the
 same layer.
 
-#### Two limits
+#### Three limits
 
 **`include` in a layer you store.** It keeps working: the include is resolved during
 validation next to the file itself, exactly as it will be resolved afterwards. The one case
 that is refused is a layer reached through a symbolic link into another directory, because
 the include would be checked in one directory and read in another.
+
+**The file's extension decides the syntax.** A layer in an `app.json` is read as JSON and one in
+an `app.properties` as Java properties; any other name is read as HOCON. A text you store is
+checked with the syntax of the file it goes into, so HOCON text for an `app.json` is refused.
 
 **A dropped `include` is not caught.** The library cannot tell a deliberate removal from an
 accidental one. If your new text leaves out an `include` the configuration did not strictly
@@ -832,6 +974,7 @@ var deep = models.get("SH");                // same generation as fast, guarante
 | Method on `LlmSnapshot` | Returns |
 |---|---|
 | `get(String name)` | The bundle for that name in this generation. Throws `UnknownConfigurationException` if this generation has no such name. |
+| `find(String name)` | `Optional<LlmBundle<T>>` for that name in this generation, or empty if absent. |
 | `names()` | The names in this generation, sorted. |
 | `contains(String name)` | Whether this generation has that name, without throwing. |
 
@@ -848,7 +991,8 @@ record LlmBundle<T>(LlmConfig config,
                     Optional<StreamingChatModel> streamingChatModel,
                     Optional<ModerationModel> moderationModel,
                     Optional<ChatMemoryProvider> chatMemoryProvider,
-                    T customProperties) {
+                    T customProperties,
+                    List<PolicyEffect> policyEffects) {
     String name();                    // == config().name()
     String customPropertiesText();    // == config().customPropertiesText()
 }
@@ -858,12 +1002,19 @@ record LlmConfig(String name, Optional<String> description, String provider,
                  String modelName, Optional<Double> temperature, Duration timeout,
                  boolean logRequests, boolean logResponses, boolean streaming,
                  Optional<MemoryConfig> memory, boolean moderationEnabled,
-                 String customPropertiesText) { }
+                 String customPropertiesText) {
+    static LlmConfig.Builder builder();
+    LlmConfig.Builder toBuilder();
+}
 
 sealed interface MemoryConfig {
     record MessageWindow(int maxMessages) implements MemoryConfig { }
     record TokenWindow(int maxTokens, boolean allowRemoteTokenCounting) implements MemoryConfig { }
     String typeName();
+}
+
+record PolicyEffect(ConfigKey<?> key, Effect effect) {
+    enum Effect { IGNORED, FORCED, DEFAULTED }
 }
 
 record ReloadChange(Set<String> updated, Set<String> added, Set<String> removed) {
@@ -879,7 +1030,20 @@ in which case `customProperties()` can only be `null` and `customPropertiesText(
 read. It is the one component of `LlmBundle` that may be null, because `null` is the only value
 `Void` has.
 
-`LlmConfig` validates in its compact constructor, so an instance that exists is valid.
+`policyEffects` is what the [key rules](#key-rules) changed in this configuration, and is
+empty with no rules. The six-argument constructor of earlier versions is still there, and gives
+an empty list.
+
+`LlmConfig` validates in its compact constructor, so an instance that exists is valid. For
+`ProviderFactory` tests and programmatic construction, `LlmConfig.builder()` starts from the
+defaults in `modelrack4j-reference.conf` (`timeout = 60s`, boolean flags `false`, optional
+values empty, `customPropertiesText = "{}"`), and `toBuilder()` copies an existing `LlmConfig`
+so you can change selected fields without repeating all 14 components. Passing `null` to any
+optional setter (`description`, `apiKey`, `baseUrl`, `temperature`, `memory`) clears that value
+back to empty, and `build()` delegates to the record constructor so every validation check runs
+identically. `LlmConfig.fromBlock(name, block)` is the parse the registry itself uses: it reads a
+Typesafe `Config` that already holds the defaults and has its substitutions resolved. Your
+application rarely needs it.
 `MemoryConfig` is sealed with a record per variant rather than one record carrying unused
 fields — `max-messages` and `max-tokens` cannot both be set, because no type has both.
 
@@ -888,34 +1052,45 @@ the real credential, not the `${VAR}` your file was written with — so the gene
 `toString()` of a record would put it in any log line that prints a config or a bundle. Only
 `toString()` is redacted: `equals` and `hashCode` still compare the key, because a rotated
 credential has to count as a changed configuration and trigger a reload. If you log
-configuration yourself, print the fields you want rather than the record.
+configuration yourself, print the fields you want rather than the record. A layer made with
+`ConfigSource.of(id, text)` hides its text in the same way from `0.6.0`, because
+`registry.sources()` and a `ReloadFailure` print their layers. **Up to `0.5.0` it prints the whole
+text**, so do not log those objects there.
 
 When a block has no key, `toString()` prints `apiKey=Optional.empty`, so you can tell the two
 cases apart. `baseUrl` is printed, with one part hidden: in an address such as
 `https://user:secret@gateway.example`, the part before `@` is a credential too, and it is
 printed as `***`.
 
-Value equality on `LlmConfig` is load-bearing: it is how a reload decides what changed. Every
-component participates, including `description`.
+Value equality on `LlmConfig`, together with `LlmBundle.policyEffects()`, is how a reload decides
+what changed. Every component participates, including `description`.
 
 ### Exceptions
 
 | Exception | When |
 |---|---|
-| `ConfigValidationException` | A block is malformed, a value is out of range, a substitution is unresolved, or a provider rejects its configuration. Always something about the text. Unchecked. |
-| `ConfigAccessException` | A layer cannot be reached: a file that is missing or unreadable, a directory that cannot be written, a full disk, a database that is down. Nothing is wrong with the configuration — it could not be read or stored. **Not** a subclass of `ConfigValidationException`. Unchecked. |
-| `UnknownConfigurationException` | `get()` on a name that is not in the current snapshot. |
-| `UncheckedIOException` | Watching was requested and a directory cannot be watched. |
-| `StaleLayerException` | `storeIfUnchanged()` on a layer that no longer holds the text the change was based on. Carries that layer's current text, to apply the change to instead. Unchecked. |
+| `ConfigValidationException` | A block is malformed, a value is out of range, a substitution is unresolved, a `reject` [key rule](#key-rules) forbids a key, or a provider rejects its configuration. The text is what has to change, unless the message says `set by key rule` or `removed by key rule`: then the cause is a rule in your code. Extends `ModelrackException`. |
+| `ConfigAccessException` | A layer cannot be reached: a file that is missing or unreadable, a directory that cannot be written, a full disk, a database that is down. Nothing is wrong with the configuration — it could not be read or stored. **Not** a subclass of `ConfigValidationException`. Extends `ModelrackException`. |
+| `UnknownConfigurationException` | `get()` on a name that is not in the current snapshot. Extends `ModelrackException`. |
+| `StaleLayerException` | `storeIfUnchanged()` on a layer that no longer holds the text the change was based on. Carries that layer's current text, to apply the change to instead. Extends `ModelrackException`. |
+| `UncheckedIOException` | Watching was requested and a directory cannot be watched. JDK type. |
 
-Those five are the exceptions this library throws, and they arrive identically whichever
-provider a block names. Four of them are its own types; `UncheckedIOException` is the JDK's. **Everything a model call throws belongs to the provider instead**, and those types are
-not portable between providers.
+The four library-defined exceptions all extend the sealed unchecked base class
+`ModelrackException` ([ADR-0071](../adr/0071-a-sealed-common-base-for-library-exceptions.md)),
+which permits only those four types. Catch `ModelrackException` when you want one boundary over
+every failure this library defines. With Java 21 or later you can also write a `switch` over the
+four subtypes that needs no `default` branch.
+`ConfigAccessException` and `ConfigValidationException` remain unrelated siblings beneath it:
+catching one still never catches the other.
 
-The four hosted providers were called against their live API in
-[P6](../tasks/post-v1.md#p6--the-integration-tests-against-live-apis). Three of the four
-runs failed before they were made to pass, and those three failures are what the table
-below records:
+Those five are what the library throws about a configuration, and they arrive identically
+whichever provider a block names. Four of them are its own types; `UncheckedIOException` is the
+JDK's. A mistake in the calling code is different and gets the usual JDK exception: a `null`
+argument is a `NullPointerException`, a `debounce` of zero or a key rule that can never apply is an
+`IllegalArgumentException`, and a notifier started twice is an `IllegalStateException`.
+
+**Everything a model call throws belongs to the provider instead**, and those types are not
+portable between providers. These three were met on the live APIs:
 
 | Provider | Condition | Type thrown |
 |---|---|---|
@@ -930,11 +1105,9 @@ detail code is reachable only via a provider-specific `getCode()`.
 So the swap guarantee covers exactly this much. **Which objects exist, who builds them, with what
 credentials, model, timeout and memory — all config-shaped, all swap freely. What a failing
 call throws does not.** Catch `dev.langchain4j.exception.LangChain4jException` and your
-handling of an error the server *answers* with survives any swap; the four hosted providers
-checked in P6 throw beneath it, and so does Mistral, whose rate limit arrived in
-[P58](../tasks/post-v1.md#p58--the-pre-release-check-of-040) as
-`dev.langchain4j.exception.RateLimitException`. A server that cannot be reached at all is different: OpenAI and Ollama
-both throw a plain `RuntimeException` whose cause is `java.net.ConnectException`, which is not
+handling of an error the server *answers* with survives any swap: OpenAI, Anthropic, Gemini, GLM
+and Mistral all throw beneath it. A server that cannot be reached at all is different: OpenAI and
+Ollama both throw a plain `RuntimeException` whose cause is `java.net.ConnectException`, which is not
 a `LangChain4jException`. With a server of your own, which may simply not be running, that is
 the error you meet first, so catch it too. Catching anything more
 specific is provider-specific code, which is fine as long as it is deliberate — after a swap
@@ -963,8 +1136,10 @@ calls [`reload()`](#asking-for-a-reload), and as the first half of a
 [`store()`](#storing-a-layer-back). Whichever started it, it then:
 
 1. re-parses every layer, merges, resolves once;
-2. parses each named block into an `LlmConfig`, rejecting any key the schema does not know;
-3. compares each against the live one **by record equality**, and rebuilds only what differs;
+2. applies any [key rules](#key-rules) to each raw block before adding the library's defaults,
+   then parses it into an `LlmConfig`, rejecting any key the schema does not know;
+3. compares each against the live one **by record equality** on the parsed configuration and on
+   `policyEffects()`, and rebuilds only what differs;
 4. builds each changed bundle in a staging area — the provider's models, and your
    [custom-properties handler](#values-of-your-own) if you registered one;
 5. assembles a complete new snapshot;
@@ -972,9 +1147,10 @@ calls [`reload()`](#asking-for-a-reload), and as the first half of a
 
 **What is guaranteed:**
 
-- **All or nothing, snapshot-wide.** Any failure at any step means nothing swaps. The previous
-  snapshot stays live in full, and `onReloadFailure` fires exactly once. A half-applied
-  configuration never exists, even briefly.
+- **All or nothing, snapshot-wide.** Any failure at any step means nothing swaps, and the previous
+  snapshot stays live in full. A half-applied configuration never exists, even briefly.
+- **A rejected reload is reported once.** `onReloadFailure` fires exactly once and a `WARN` is
+  logged. A rejected `store()` does neither: it throws, and its caller has the exception.
 - **One callback per reload, never one per name.** `onReload` fires once with `updated`,
   `added` and `removed`. Per-name notifications are derivable from that object; firing them
   separately would let an application observe a new `SL` beside an old `SH`, which is a
@@ -1015,10 +1191,10 @@ map you keep next to it.
 | your own [`store()`](#storing-a-layer-back) or `storeIfUnchanged()` | the **return value**. No listener runs |
 
 A store notifies nobody on purpose: the caller made the change and is handed the result, so
-firing a listener would tell it something it already knows. That is convenient right up to the
-moment you put your clean-up in the listener and nowhere else — and then a name deleted through
-your own editor leaves its state behind, while a name deleted by editing the file cleans up
-correctly. Reusing the deleted name later picks the old state straight back up.
+firing a listener would tell it something it already knows. But if your clean-up is only in the
+listener, a name deleted through your own editor leaves its state behind, while a name deleted by
+editing the file cleans up correctly. If you use the deleted name again later, it finds the old
+state.
 
 Write the clean-up once and call it from both:
 
@@ -1056,11 +1232,15 @@ deduplicated set of parent directories and filters events by filename.
 | Symlinked config path | The **symlink's own directory** is watched, not the resolved target's. |
 | Kubernetes ConfigMap swap | Seen. No event in that swap is named after your config file, so filename filtering is switched off for symlinked paths. |
 | Watched directory deleted | Re-registration is retried once a second until it succeeds. |
+| Watched directory renamed away and replaced | No event announces this. Once a second the watcher checks that each path still leads to the directory it registered, and registers the new one if not. If nothing has taken its place, one reload runs and fails, so you see the missing file reported. |
+| Symbolic link on the way to the directory | The same check notices when it leads elsewhere, for example `/srv/app/current/llm.conf` when `current` moves from `v1` to `v2`. |
 | `OVERFLOW` | Treated as "something changed": a reload is scheduled. |
 
-The symlink handling is deliberately asymmetric, and it must not be refactored away. Resolving a
-symlink to its real path at registration — the obvious implementation — makes a ConfigMap swap
-**completely invisible**: it produces no event at all under that strategy.
+Two limits remain. When your configured file is itself a symbolic link into *another* directory,
+editing the file it points at produces no event in the watched directory, so replace the link, or
+configure the real path. And the check for a replaced directory uses the file system's own
+identifier for a directory. Windows does not offer one to Java, so there a directory renamed away
+and replaced is not noticed, while a link that changes target still is.
 
 ### Latency
 
@@ -1094,12 +1274,15 @@ no-provider notice and everything below is discarded.
 
 | Logger | Level | Event |
 |---|---|---|
-| `io.github.maxtrezzi.modelrack4j.LlmRegistry` | `WARN` | A reload was rejected, with the cause. **Logged whether or not you registered `onReloadFailure`.** |
+| `io.github.maxtrezzi.modelrack4j.LlmRegistry` | `WARN` | A reload was rejected, with the cause. **Logged whether or not you registered `onReloadFailure`.** A rejected `store()` is not logged: it throws. |
 | `io.github.maxtrezzi.modelrack4j.LlmRegistry` | `ERROR` | An `onReload` or `onReloadFailure` listener threw. The reload itself is unaffected. |
 | `dev.langchain4j.model.chat.ChatModelListenerUtils` | `WARN` | A [model listener](#listeners-on-the-models) threw during a call. This is LangChain4j's own log line, not the library's; the call itself is unaffected. |
+| `io.github.maxtrezzi.modelrack4j.KeyPolicy` | `WARN` | A [key rule](#key-rules) ignored a key the file set, or forced a value different from the file's. Written when the bundle is built, and when a reload finds a new value that a rule overrides. |
+| `io.github.maxtrezzi.modelrack4j.KeyPolicy` | `DEBUG` | A `defaultTo` rule gave a value to a key the file did not set. |
 | `io.github.maxtrezzi.modelrack4j.ConfigWatcher` | `ERROR` | A reload callback threw. Watching continues. |
+| `io.github.maxtrezzi.modelrack4j.ConfigWatcher` | `WARN` | The watcher's thread was interrupted, usually by a listener or a handler of yours that set the thread's interrupt flag. Watching continues; only `close()` stops it. |
 | `io.github.maxtrezzi.modelrack4j.ConfigWatcher` | `DEBUG` | A watched directory cannot be re-registered yet; the watch service did not close cleanly. |
-| `io.github.maxtrezzi.modelrack4j.WritableFileConfigSource` | `WARN` | A store ended — applied or rejected — and its temporary file could not be removed. A `.modelrack4j-staged-*.conf` file is left beside the layer, which nothing reads. Whether the layer changed is what the store itself returned or threw, not what this line says. |
+| `io.github.maxtrezzi.modelrack4j.WritableFileConfigSource` | `WARN` | A store ended — applied or rejected — and its temporary file could not be removed. A `.modelrack4j-staged-*` file is left beside the layer, which nothing reads. Whether the layer changed is what the store itself returned or threw, not what this line says. |
 | `io.github.maxtrezzi.modelrack4j.WritableFileConfigSource` | `DEBUG` | A layer's path could not be resolved to a real file; the permissions of the file being replaced could not be copied. |
 
 Successful reloads are **not** logged. If you want that, register `onReload` and log what it
@@ -1236,11 +1419,20 @@ Two things to know:
 - **All providers except OpenAI and Mistral** — moderation is unavailable, and enabling it is
   a configuration error.
 
-**One upstream limitation to know:** LangChain4j silently ignores moderation on the
-`AiServices` streaming path ([#2779](https://github.com/langchain4j/langchain4j/issues/2779)).
-This library only builds the objects; if you configure `streaming = true` alongside
-`moderation.enabled = true` and wire the bundle into `AiServices`, moderation will not run on
-that path.
+**One upstream limitation to know: moderation blocks nothing on the `AiServices` streaming
+path.** With `streaming = true`, `moderation.enabled = true` and an AiService method marked
+`@Moderate`, LangChain4j 1.25.0 calls the moderation model and then ignores its answer. A flagged
+message is still answered, and the user's text has still been sent to the moderation service. The
+same method on the blocking path throws a `ModerationException`. This library only builds the
+objects, so it cannot change that, and LangChain4j closed the report as *not planned*
+([#2779](https://github.com/langchain4j/langchain4j/issues/2779)). To moderate a streamed chat, ask
+the moderation model yourself before you send the message:
+
+```java
+boolean flagged = bundle.moderationModel()
+        .map(model -> model.moderate(question).content().flagged())
+        .orElse(false);
+```
 
 ### Adding a provider
 
@@ -1327,11 +1519,14 @@ takes no key. Choose each one:
 
 Core checks both before it calls `validate()`, so if you declare `api-key` `MANDATORY`,
 `config.apiKey()` is always present there and in every `create…` method. Pass `base-url`, when
-present, to every builder you call, not only to the chat model.
+present, to every builder you call, not only to the chat model. Core calls
+`createStreamingChatModel` only when `config.streaming()` is `true`, so a factory does not need
+to check that flag itself and returns `Optional.empty()` only when the provider does not support
+streaming. In provider unit tests, use `LlmConfig.builder()` (and `toBuilder()`) rather than
+repeating the 14-argument record constructor.
 
 `validate()` is for what core cannot see — a rule specific to your provider. Throw
-`ConfigValidationException` with a message naming the block and the way out; those messages
-are part of the contract, and the tests assert on them. Four of the six factories in this
+`ConfigValidationException` with a message naming the block and the way out. Four of the six factories in this
 repository have an empty `validate()`: Anthropic and Gemini used to reject moderation here,
 and that is reported through `supportsModeration()` instead, and Ollama and Mistral have
 nothing core does not already check. The other two each check one rule that belongs to their
@@ -1352,8 +1547,9 @@ the key and signs a token with the halves before any call. OpenAI refuses a bloc
   call to `reload()`, so the registry holds a lock while it reloads. Two reloads at once would
   both read the same old snapshot, both build, and the later one would quietly throw the
   earlier one away after its listeners had already announced it.
-- **`get()`, `snapshot()` and `names()` are safe from any thread**, during a reload included,
-  and never take that lock. A reader either sees the whole old snapshot or the whole new one.
+- **`get()`, `find()`, `contains()`, `snapshot()` and `names()` are safe from any thread**,
+  during a reload included, and never take that lock. A reader either sees the whole old
+  snapshot or the whole new one.
 - **Reload listeners — `onReload` and `onReloadFailure` — run on the thread that caused the
   reload**: the watcher thread, or the caller of `reload()`. Long work in a listener delays
   the next reload; hand it off to your own executor if it is not quick. A listener must not
@@ -1370,20 +1566,26 @@ the key and signs a token with the halves before any call. OpenAI refuses a bloc
   `store()` and `storeIfUnchanged()` are serialised against reloads and against each other,
   and a slow `WritableConfigSource.write` — a database that is not answering — delays the
   next reload for as long as it runs. Readers are unaffected: they never take that lock.
-- **Reload listeners may be registered at any time, from any thread.** The registration lists
-  are copy-on-write, so adding one during a reload is safe and does not block it. Model
-  listeners are different: they are fixed at `build()`.
+- **Reload listeners may be registered and unregistered at any time, from any thread.** The
+  registration lists are copy-on-write, so adding a listener or calling
+  `ListenerRegistration.close()` during a reload — including from inside a listener itself —
+  is safe and does not block it
+  ([ADR-0072](../adr/0072-reload-listeners-unsubscribe-through-a-registration-handle.md)).
+  `ListenerRegistration.close()` is idempotent and removes only that registration, even if the
+  same consumer was registered twice. Model listeners are different: they are fixed at
+  `build()`.
 - **Registering a reload listener does not replay anything.** It is called on the next reload, never
   for one that already happened; the current state is `get()`, not a callback.
 - **`close()` does not wait for a reload another thread is running.** That reload finishes
   on its own and its listeners run, so a listener can still be called after `close()` has
   returned. If your application must not be called back after closing, check for that in the
   listener itself.
-- **Do not call `close()` from a reload listener.** The listener runs inside the reload, which
-  holds the reload lock, and closing waits for the notifier's own thread — which may be
-  waiting for that same lock. With `FileChangeNotifier` the call returns after its five-second
-  timeout instead of at once; a notifier of your own that waits without a timeout never
-  returns at all. Close the registry from the code that owns it.
+- **Do not call `LlmRegistry.close()` from a reload listener.** The listener runs inside the
+  reload, which holds the reload lock, and closing the registry waits for the notifier's own
+  thread — which may be waiting for that same lock. With `FileChangeNotifier` the call returns
+  after its five-second timeout instead of at once; a notifier of your own that waits without a
+  timeout never returns at all. Close the registry from the code that owns it. (Closing a
+  `ListenerRegistration` from inside a listener is safe.)
 - **Bundles are never closed by the library**, including superseded ones.
 
 ---
@@ -1414,14 +1616,13 @@ bundle.chatMemoryProvider()
 String answer = building.build().ask(question);
 ```
 
-Two rules for that code:
+Three things to know about that code:
 
 - **Build the AiService where you use it, not once at start-up.** It captures the objects it
   is given, so an assistant built at start-up holds that snapshot's `ChatModel` for the life
-  of the process, and a reload never reaches it. It is the caching mistake of
-  [Using it](#using-it) one level higher up. An AiService is a proxy over the objects passed
+  of the process, and a reload never reaches it. An AiService is a proxy over the objects passed
   in, so building one per request is affordable.
-- **Moderation is ignored on the `AiServices` streaming path.** Upstream behaviour, described
+- **Moderation blocks nothing on the `AiServices` streaming path.** Upstream behaviour, described
   under [Providers](#providers).
 - **RAG needs an `EmbeddingModel`, and the library does not configure one** — it is
   [out of scope](#out-of-scope) for v1. Build it in code and pass it to your retriever. The
@@ -1455,6 +1656,8 @@ Deliberate and permanent:
 |---|---|---|
 | Edits to the file change nothing, and no error appears | A bundle or model was cached in a field at startup | Call `registry.get(name)` per use. Inject the registry, not a `ChatModel`. |
 | Edits change nothing, and no log line either | `watch(true)` was never set, or no SLF4J binding is on the classpath | Enable watching; add a binding. |
+| Edits change nothing, watching is on, and the configured path is a symbolic link | The link points into another directory, and you edit the file it points at. Only the link's own directory is watched | Replace the link instead of editing its target, or configure the real path. |
+| Edits stop being noticed after the configuration directory was replaced | On Windows, Java gets no identifier for a directory, so a replaced one is not noticed. On other systems this happens only up to `0.5.0` | Call `reload()` after replacing the directory, and restart the application to watch the new one. Better, replace the files inside the directory. |
 | A rejected reload logs nothing, running an example with `mvn -q … exec:java` or a `run-*.sh` script | `-q` makes Maven set the SLF4J level to `error` for its own process, and `exec:java` runs the example inside it. The launchers pass `-q` too | Add `-Dorg.slf4j.simpleLogger.log.io.github.maxtrezzi.modelrack4j.LlmRegistry=warn`, or drop `-q`. Your own application is not affected. |
 | `A mandatory substitution is unresolved` | `${VAR}` with the variable unset | Export it, or override the key in a higher layer. Do not switch to `${?VAR}`. |
 | `has no api-key, but provider '…' requires one` | `api-key` left out on `anthropic`, `gemini`, `glm` or `mistral`, or a `${?VAR}` whose variable is unset | Set `api-key`. Use `${VAR}` rather than `${?VAR}`, so that an unset variable is reported by name. |
@@ -1465,16 +1668,20 @@ Deliberate and permanent:
 | `counts tokens by calling its API` | `token-window` on a remote counter | Add `allow-remote-token-counting = true`, or use `message-window`. |
 | `no token count estimator` | `token-window` on GLM, Ollama or Mistral | Use `message-window`. No flag helps. |
 | `is not shaped like a GLM key` | `api-key` on GLM is not `id.secret`, or its secret half is under 16 bytes | GLM signs a token with the two halves instead of sending the key, so a wrong shape fails before any call. Copy the key again in full. |
-| `` `temperature` is deprecated for this model `` | A non-default `temperature` on a model that rejects one, such as `claude-sonnet-5` | Remove the key. The model then uses its own sampling settings. |
-| `UnknownConfigurationException` at runtime | The name was removed from the configuration while running | Catch it and re-read `names()`, or keep the block. The exception's `configurationName()` gives the name that was asked for. |
+| `` `temperature` is deprecated for this model `` | A non-default `temperature` on a model that rejects one, such as `claude-sonnet-5` | Remove the key. The model then uses its own sampling settings. To catch it at load time next time, add `forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())`: see *[Key rules](#key-rules)*. |
+| `` llm.SL.temperature is set (…), but key rule #1 … forbids it `` | A `reject` [key rule](#key-rules) of your application covers a key the file sets | Remove the key from the file. The rule is in your code, not in a file, so it cannot be turned off from the configuration. |
+| An edit changes nothing, and the log says `is replaced … by key rule #1` or `is ignored by key rule #1` | A `force` or `ignore` [key rule](#key-rules) of your application decides that key | Nothing to correct in the file. If the value has to change, change the rule in the code. |
+| `` Key rule #2 (…) can never apply `` | An earlier rule on the same key covers every block, or has the same scope | Move the narrower rule before the wider one, or remove it. |
+| `UnknownConfigurationException` at runtime | The name was removed from the configuration while running | Use `find(name)` if absence is expected, or catch it and re-read `names()`. The exception's `configurationName()` gives the name that was asked for. |
 | `watch(true) watches configuration files, and none of these layers is one` | `watch(true)` where no layer is a file — every one is a database row, or your own `ConfigSource` | There is nothing the library can watch. Call `reload()` when the configuration changes, or pass a `ChangeNotifier`. One file layer among the others is enough to watch that file. |
 | `Configuration source … cannot be read` | A layer's file is missing or unreadable, at `build()` or at any reload. Calling `text()` on the source yourself says `Configuration file does not exist or is not readable` instead | Check the path and the permissions. This is a `ConfigAccessException`, not a validation failure: nothing was found wrong with the text, because the text could not be read. |
 | `Cannot write the configuration …`, `Cannot replace the configuration file …` | A `store` could not write the layer — the directory is not writable, the disk is full. The message names that directory; the cause after the last colon, for example `java.nio.file.AccessDeniedException`, names the temporary file the write goes through rather than your configuration — and when it is the directory that refused, that file was never created | The previous configuration is still live and the layer still holds its old text; nothing was half-applied. Also a `ConfigAccessException`. Making the **file** writable does not help — it is the directory that is written. |
-| Something escapes a `catch (ConfigValidationException)` that used to catch it | A layer that cannot be reached now throws `ConfigAccessException`, which is deliberately not a subclass | Catch both types where you want the previous behaviour. The split is what lets an application answer `400` for a text it cannot accept and `503` for a disk it cannot write. |
+| Something escapes a `catch (ConfigValidationException)` that used to catch it | A layer that cannot be reached now throws `ConfigAccessException`, which is deliberately not a subclass | Catch both types where you want the previous behaviour, or catch `ModelrackException` if you want one boundary over all four library-defined exceptions. The split is what lets an application answer `400` for a text it cannot accept and `503` for a disk it cannot write. |
 | `Configuration sources must have distinct ids` | Two layers with the same id — often one file listed twice | Remove the repeat. File ids are the absolute path, so two spellings of one file count as one. |
 | `` llm.SL has a key this library does not know `` | A misspelling — `temperatur` for `temperature` — or a value your own application reads, written directly in the block | Fix the spelling, or move the value into that block's `custom-properties`, which is never checked. The message names every offending key with its layer and line. |
 | `` does not apply to memory.type `` | A memory key belonging to the other variant — `allow-remote-token-counting` or `max-tokens` on a `message-window` block, `max-messages` on a `token-window` one | Remove the key, or change `memory.type`. The library knows the key; only this block's type makes it wrong, which is why it is not reported as a key it does not know. |
 | `` llm.SL is set to null `` , `` llm is set to null `` | An attempt to remove a configuration from a higher layer | `= null` clears a *value* inside a block, not the block. Remove the configuration from the layer that defines it. |
+| `` llm.SL.moderation must be a block ``, `` llm.SL.memory must be a block `` | `moderation` or `memory` set to a single value, such as `moderation = true` | Write a block instead: `moderation { enabled = true }`. |
 | `` llm.SL.custom-properties must be a block of values `` | `custom-properties` set to a number, a string or a list | It has to be a block: `custom-properties { … }`. |
 | `` the custom-properties handler rejected this configuration `` | Your own `CustomPropertiesHandler` threw | The message continues with yours, and the cause is the exception you threw. The previous configuration is still live. |
 | `` the custom-properties handler returned null `` | Your own `CustomPropertiesHandler` returned `null` instead of an object | Return a value. `null` is refused because the registry's type parameter says the object is there, so it would reach your code much later. To mean "nothing here", return an empty record of your own, or use `Optional` as your type. |
@@ -1504,8 +1711,7 @@ back for a major bump until the API settles at `1.0.0`.
 javadoc jar for each artifact. `modelrack4j-examples` is not published: it is demo code, and
 you read it in the repository rather than depending on it.
 
-**LangChain4j is pinned** at 1.25.0, imported through both its stable and community BOMs. That
-pin starts with the release after `0.4.0`; `0.4.0` itself was built on 1.22.0. The
+**LangChain4j is pinned** at 1.25.0, imported through both its stable and community BOMs. The
 capability matrix on this page is a fact about that version, not a permanent property — it is
 re-verified against the artifacts on every bump.
 
@@ -1515,5 +1721,7 @@ re-verified against the artifacts on every bump.
 
 - **[Part 1 — Tutorial](part-1-tutorial.md)** — the guided path from nothing to a running
   console chat.
+- **[Javadoc](https://javadoc.io/doc/io.github.maxtrezzi/modelrack4j-core)** — of the published
+  releases, on javadoc.io.
 - **[`docs/adr/`](../adr/README.md)** — why each of these decisions was made, and what was
   rejected. Every rule on this page has an ADR behind it.

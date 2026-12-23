@@ -16,6 +16,7 @@
 package io.github.maxtrezzi.modelrack4j;
 
 import com.typesafe.config.Config;
+import com.typesafe.config.ConfigException;
 import com.typesafe.config.ConfigValue;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -25,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 
 /**
  * Reads one named configuration block and remembers which paths it was asked for.
@@ -34,29 +36,31 @@ import java.util.TreeMap;
  * second copy of the same truth, and the day someone adds a key to the parse and forgets the
  * list, every file using that key is rejected (ADR-0056).
  *
- * @implNote Required values are collected rather than thrown on, so the pass always reaches
- *     the end and the recorded set is complete. Otherwise a block whose {@code model-name} is
- *     misspelled would stop the parse at {@code model-name} and report every key after it —
- *     {@code timeout}, {@code streaming}, all of them present from the defaults — as unknown.
- *     {@link #rethrowFirstMissing()} then produces the genuine exception, by asking Typesafe
- *     Config for the value again, so the message a user already knows is unchanged.
+ * @implNote A value that is missing or has the wrong type is remembered rather than thrown on,
+ *     so the pass always reaches the end and the recorded set is complete. Otherwise a block
+ *     whose {@code model-name} is misspelled would stop the parse at {@code model-name}, and
+ *     either hide the misspelling or report every key after it — {@code timeout},
+ *     {@code streaming}, all of them present from the defaults — as unknown. A read that fails
+ *     returns a placeholder, which nobody sees: {@link #rethrowFirstFailure()} throws before
+ *     the values are used, with the exception Typesafe Config raised.
  */
 final class BlockReader {
 
     private final Config block;
     private final String prefix;
     private final Set<String> asked;
-    private final List<String> missing;
+    private final List<RuntimeException> failures;
 
     BlockReader(Config block) {
         this(Objects.requireNonNull(block, "block"), "", new HashSet<>(), new ArrayList<>());
     }
 
-    private BlockReader(Config block, String prefix, Set<String> asked, List<String> missing) {
+    private BlockReader(
+            Config block, String prefix, Set<String> asked, List<RuntimeException> failures) {
         this.block = block;
         this.prefix = prefix;
         this.asked = asked;
-        this.missing = missing;
+        this.failures = failures;
     }
 
     /**
@@ -64,73 +68,68 @@ final class BlockReader {
      *
      * @param path the sub-block, which is itself recorded as known
      * @return a reader over it
+     * @implNote It keeps the whole block and spells every path from there, so a failure names
+     *     {@code memory.max-messages} as the file does, and not {@code max-messages}.
      */
     BlockReader scoped(String path) {
         record(path);
-        return new BlockReader(block.getConfig(path), prefix + path + ".", asked, missing);
+        return new BlockReader(block, prefix + path + ".", asked, failures);
     }
 
     /** @return whether the path is present, recording it as one the schema knows */
     boolean has(String path) {
         record(path);
-        return block.hasPath(path);
+        return block.hasPath(prefix + path);
     }
 
+    /** @return the value, or {@code ""} when it is missing or is not text */
     String string(String path) {
-        record(path);
-        return block.getString(path);
+        return read(path, block::getString, "");
     }
 
-    /** @return the value, or a placeholder when it is missing, which is remembered instead */
-    String requiredString(String path) {
-        record(path);
-        if (!block.hasPath(path)) {
-            missing.add(prefix + path);
-            return "";
-        }
-        return block.getString(path);
+    /** @return the value, or {@code 0} when it is missing or is not a whole number */
+    int integer(String path) {
+        return read(path, block::getInt, 0);
     }
 
-    int requiredInt(String path) {
-        record(path);
-        if (!block.hasPath(path)) {
-            missing.add(prefix + path);
-            return 0;
-        }
-        return block.getInt(path);
-    }
-
+    /** @return the value, or {@code false} when it is missing or is not a boolean */
     boolean bool(String path) {
-        record(path);
-        return block.getBoolean(path);
+        return read(path, block::getBoolean, false);
     }
 
+    /** @return the value, or {@code 0} when it is missing or is not a number */
     double dbl(String path) {
-        record(path);
-        return block.getDouble(path);
+        return read(path, block::getDouble, 0.0);
     }
 
+    /** @return the value, or zero when it is missing or is not a duration */
     Duration duration(String path) {
-        record(path);
-        return block.getDuration(path);
+        return read(path, block::getDuration, Duration.ZERO);
     }
 
+    /** @return the raw value of a path that {@link #has(String)} found */
     ConfigValue value(String path) {
         record(path);
-        return block.getValue(path);
+        return block.getValue(prefix + path);
     }
 
     /**
-     * Whether any required value was found missing so far.
+     * Remembers a value the caller refuses, to be thrown by {@link #rethrowFirstFailure()}.
      *
-     * @return true when {@link #rethrowFirstMissing()} will throw
-     * @implNote For a caller that would otherwise build a validating object out of a
-     *     placeholder. Everything else defers construction until after
-     *     {@link #requireNoUnknownKeys(String)} has run, which is what lets a misspelling be
-     *     named rather than the missing key it hid.
+     * @param message what is wrong, naming the block and the key
      */
-    boolean anyMissing() {
-        return !missing.isEmpty();
+    void refuse(String message) {
+        failures.add(new ConfigValidationException(message));
+    }
+
+    private <V> V read(String path, Function<String, V> getter, V placeholder) {
+        record(path);
+        try {
+            return getter.apply(prefix + path);
+        } catch (ConfigException e) {
+            failures.add(e);
+            return placeholder;
+        }
     }
 
     /**
@@ -170,17 +169,14 @@ final class BlockReader {
     }
 
     /**
-     * Reproduces the failure a missing required value would have caused.
+     * Throws the first failure the parse met, if it met any.
      *
-     * @implNote By asking Typesafe Config for the value again rather than by composing a
-     *     message, so the exception a user sees is the one they saw before this reader
-     *     existed, cause and all.
+     * @throws ConfigException if a value was missing or had the wrong type
+     * @throws ConfigValidationException if the first failure was a value the caller refused
      */
-    void rethrowFirstMissing() {
-        for (String path : missing) {
-            // Prefixed, and asked of the root block: a scoped reader's own block is gone by
-            // now, and the root spells the path the way the file does.
-            block.getString(path);
+    void rethrowFirstFailure() {
+        if (!failures.isEmpty()) {
+            throw failures.get(0);
         }
     }
 

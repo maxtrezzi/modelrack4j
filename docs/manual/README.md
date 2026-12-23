@@ -19,9 +19,9 @@ costs to run, and links to each source file. [Part 2's
 Examples](part-2-reference.md#examples) says what claim each one pins down and which
 credentials it needs.
 
-The one worth knowing here: **four of the seven are free.** `AtomicSnapshot`, `DatabaseSource`
-and `CustomProperties` send no request at all, and `LocalDevelopment` sends one only to an
-Ollama server of your own, so none of them needs a credential or costs anything — start with
+The one worth knowing here: **five of the eight are free.** `AtomicSnapshot`, `DatabaseSource`,
+`CustomProperties` and `KeyRules` send no request at all, and `LocalDevelopment` sends one only
+to an Ollama server of your own, so none of them needs a credential or costs anything — start with
 any of them if you only want to see something work. `ConsoleChat` and `ThreeModelCouncil` are
 free too when you give them `local-models.conf`, which reaches a local Ollama server both
 through its own provider and through the OpenAI protocol.
@@ -35,7 +35,7 @@ duplicates of it:
 |---|---|
 | [`docs/adr/`](../adr/README.md) | *Why* is it built this way? What was rejected? |
 | [`docs/tasks/`](../tasks/README.md) | What is done, what is next, what is waiting on a decision? |
-| [`README.md`](../../README.md) | What is this, in five minutes? |
+| [`README.md`](../../README.md) | What is this, do I need it, and how do I start? |
 
 Where the manual and an ADR disagree about a *decision*, the ADR is authoritative and the
 manual has drifted — please report it.

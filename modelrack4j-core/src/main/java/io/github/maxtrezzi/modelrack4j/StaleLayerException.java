@@ -49,11 +49,22 @@ import java.util.Objects;
  * validation failures wants to report them to a person, and a lost race is something the
  * program can handle by itself.
  */
-public final class StaleLayerException extends RuntimeException {
+public final class StaleLayerException extends ModelrackException {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * The {@link ConfigSource#id()} of the layer that changed.
+     *
+     * @serial the {@link ConfigSource#id()} of the layer that changed
+     */
     private final String layerId;
+
+    /**
+     * The text the layer held when the store was refused.
+     *
+     * @serial the text the layer held when the store was refused
+     */
     private final String current;
 
     /**

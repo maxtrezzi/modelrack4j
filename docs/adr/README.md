@@ -93,7 +93,7 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0007](0007-layered-hocon-via-typesafe-config.md) | Layered HOCON via Typesafe Config as a core dependency | Accepted |
 | [0042](0042-read-configuration-from-sources-not-files.md) | Read configuration from sources, not files; the application can ask for a reload | Accepted — the write half widened by ADR-0044, the watch condition amended by ADR-0050 |
 | [0044](0044-store-a-layer-back-as-text-validated-before-it-is-stored.md) | Store a layer back as text, validated before it is stored | Accepted |
-| [0006](0006-named-configurations-with-per-name-diffing.md) | Named configurations, one merged snapshot, per-name diffing | Accepted |
+| [0006](0006-named-configurations-with-per-name-diffing.md) | Named configurations, one merged snapshot, per-name diffing | Accepted — the per-name diff amended by ADR-0069 |
 | [0032](0032-description-is-part-of-the-config-record.md) | `description` is an ordinary part of the config record | Accepted |
 | [0047](0047-redact-the-credential-from-llmconfig-tostring.md) | Redact the credential from `LlmConfig.toString()` | Accepted |
 | [0010](0010-discriminators-only-with-two-real-variants.md) | Discriminated variants only where two real variants exist today | Accepted — estimator-availability premise amended by ADR-0021 |
@@ -105,7 +105,8 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0050](0050-watch-the-file-layers-whichever-method-supplied-them.md) | Watch the file layers, whichever builder method supplied them | Accepted — the mechanism amended by ADR-0051 |
 | [0051](0051-layer-answers-for-itself-adapted-at-the-boundary.md) | A layer answers for itself, adapted at the boundary | Accepted |
 | [0052](0052-no-version-token-the-expected-text-is-the-token.md) | No version token — the expected text is the token | Accepted |
-| [0053](0053-a-separate-exception-for-a-layer-that-cannot-be-reached.md) | A separate exception for a layer that cannot be reached | Accepted |
+| [0053](0053-a-separate-exception-for-a-layer-that-cannot-be-reached.md) | A separate exception for a layer that cannot be reached | Accepted — common superclass amended by ADR-0071 |
+| [0071](0071-a-sealed-common-base-for-library-exceptions.md) | A sealed common base for library exceptions | Accepted |
 | [0054](0054-the-registry-reports-its-own-layers.md) | The registry reports its own layers | Accepted |
 | [0055](0055-custom-properties-are-carried-as-text.md) | Carry a configuration block's custom properties as text | Accepted — its compatibility consequence amended by ADR-0059 |
 | [0056](0056-an-unknown-key-is-an-error.md) | Reject a key the schema does not know | Accepted |
@@ -115,6 +116,8 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0060](0060-the-registry-hands-over-its-writable-layers.md) | The registry hands over its writable layers | Accepted |
 | [0062](0062-a-provider-declares-its-key-requirements.md) | A provider declares whether a block may or must set `api-key` and `base-url` | Accepted |
 | [0063](0063-listeners-are-registered-on-the-registry-and-reach-the-factory-in-a-context.md) | Model listeners are registered on the registry, per configuration, and reach the factory in a context | Accepted |
+| [0069](0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) | Key rules are declared in code and run on the raw block, before the defaults | Accepted — when the log lines are written amended by ADR-0070 |
+| [0070](0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md) | Warn when an edit is overridden by a key rule, even if nothing is rebuilt | Accepted |
 | [0030](0030-one-timeout-in-the-schema.md) | One `timeout` in the schema; providers map it onto their own client | Accepted |
 | [0018](0018-manage-langchain4j-versions-via-bom.md) | Manage LangChain4j versions by importing its BOM | Accepted — the BOM import set amended by ADR-0022 |
 | [0022](0022-glm-via-the-community-module-and-its-bom.md) | Take GLM from the community module, and import its BOM alongside the main one | Accepted |
@@ -130,13 +133,15 @@ by number, since the numbering only reflects the order of the original appendix.
 |---|---|---|
 | [0008](0008-fail-fast-validation-staged-build-atomic-swap.md) | Fail-fast validation, staged build, atomic swap | Accepted — swap scope widened by ADR-0012 |
 | [0012](0012-reload-atomicity-is-snapshot-wide.md) | Reload atomicity is snapshot-wide, not per-bundle | Accepted — the width reaching a caller amended by ADR-0038 |
-| [0013](0013-watch-directories-resolve-symlinks.md) | Watch directories, resolve symlinks, document the macOS caveat | Accepted — symlink strategy and filename filter amended by ADR-0024 |
+| [0013](0013-watch-directories-resolve-symlinks.md) | Watch directories, resolve symlinks, document the macOS caveat | Accepted — symlink strategy and filename filter amended by ADR-0024; re-registration amended by ADR-0073 |
 | [0024](0024-watch-the-symlink-s-directory-not-its-real-path.md) | Watch the symlink's own directory; filename filtering cannot gate a ConfigMap swap | Accepted |
+| [0073](0073-check-that-a-watched-path-still-leads-to-the-registered-directory.md) | Check that a watched path still leads to the registered directory | Accepted |
 | [0014](0014-lifecycle-of-removed-names-and-superseded-bundles.md) | Lifecycle of removed names and superseded bundles | Accepted |
 | [0009](0009-holder-api-primary-listeners-optional.md) | Holder API primary, listeners optional | Accepted |
 | [0038](0038-snapshot-gives-callers-the-atomicity-the-swap-already-has.md) | `snapshot()` gives callers the atomicity the swap already had | Accepted |
 | [0029](0029-reload-callbacks-are-quiet-contained-and-not-a-heartbeat.md) | A reload callback means something changed — nothing else | Accepted — failure path amended by ADR-0031 |
 | [0031](0031-a-rejected-reload-is-always-logged.md) | A rejected reload is logged whether or not anyone is listening | Accepted |
+| [0072](0072-reload-listeners-unsubscribe-through-a-registration-handle.md) | Reload listeners unsubscribe through a registration handle | Accepted |
 
 **Process**
 

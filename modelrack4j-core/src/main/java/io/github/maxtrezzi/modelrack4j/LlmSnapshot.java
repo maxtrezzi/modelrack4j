@@ -18,6 +18,7 @@ package io.github.maxtrezzi.modelrack4j;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -87,6 +88,20 @@ public final class LlmSnapshot<T> {
             throw new UnknownConfigurationException(name);
         }
         return bundle;
+    }
+
+    /**
+     * Returns the bundle for a name in this generation, or empty if no bundle is bound to it.
+     *
+     * <p>Use this instead of {@link #get(String)} when absence is an expected case and you want
+     * to handle it without catching {@link UnknownConfigurationException}.
+     *
+     * @param name the configuration name, as written in the config file
+     * @return the bundle bound to that name in this generation, or empty when absent
+     * @throws NullPointerException if {@code name} is null
+     */
+    public Optional<LlmBundle<T>> find(String name) {
+        return Optional.ofNullable(bundles.get(Objects.requireNonNull(name, "name")));
     }
 
     /**

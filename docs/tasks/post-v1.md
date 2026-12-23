@@ -7549,4 +7549,986 @@ a fixed Jackson, so this is the decision carried out, not changed. Its status st
 
 - **The live run** — done on 2026-12-20, see *Verified*. GLM's IT runs again when the z.ai
   account has tokens; until then `glm-5.3` is checked only by the run of 2026-10-27.
-- **The release.** `README.md` line 219 changes with the dependency snippets, as above.
+- **The release** — done on 2026-12-20 in [P62](#p62--050-published); `README.md` line 219 moved with the dependency snippets.
+
+### P62 — 0.5.0 published
+
+**Status:** Done — on Maven Central 2026-12-20 · **Branch:** `docs/0.5.0-on-central` · no ADR ·
+**Raised by:** the owner on 2026-12-20, after [P61](#p61--langchain4j-1250-which-fixes-ghsa-3465-jj5v-v897)
+
+The version commit landed on `dev` as `1a8f90d` (#92): ten POMs at `0.5.0`, the CHANGELOG
+heading `[0.5.0] — 2026-12-20` and its link at the bottom, and `project.build.outputTimestamp`
+at `2026-12-20T00:00:00Z`.
+
+Following [ADR-0067](../adr/0067-a-release-pull-request-records-main-as-a-parent.md),
+`release/0.5.0-main` was created from `dev` (`1a8f90d`) with `git merge -s ours origin/main`.
+`git diff origin/dev HEAD` was empty and `git merge-tree --write-tree origin/main HEAD` produced
+a clean tree with no conflicts. #93 squashed onto `main` as `9e1e217` with all six checks green,
+and `git diff origin/dev main` was empty.
+
+**Published from `main` at `9e1e217`**, with Maven 3.9.16 and
+`-Dgpg.keyname=EB71EAD0CD7AEE667D093D309EC2E218A2086E72`, without `-B`:
+
+- a dry run with both Central URLs at `127.0.0.1:1` failed at the upload as intended, and the
+  log names no other address. `build/check-release-bundle.sh` passed: nine modules, no
+  `modelrack4j-examples`, every `.jar` and `.pom` signed. All 30 signatures verified with
+  `gpg --verify` against the release key;
+- `mvn -Prelease clean deploy` uploaded deployment `6a26e92d-c980-4815-a71e-aa132049e560`,
+  which reached `VALIDATED`; the owner pressed Publish.
+
+**Verified against Central** once the Portal reached `PUBLISHED`:
+
+- the POM of all nine published modules answers `200` on `repo1.maven.org`, and
+  `modelrack4j-examples` answers `404`;
+- `modelrack4j-provider-gemini:0.5.0` and `modelrack4j-provider-ollama:0.5.0` resolve with
+  `dependency:get` into an empty local repository, bringing `modelrack4j-core:0.5.0`,
+  `langchain4j-core:1.25.0`, `langchain4j-google-ai-gemini:1.25.0`, `langchain4j-ollama:1.25.0`,
+  `jackson-databind:2.23.0` and `slf4j-api:2.0.20`;
+- the core, Gemini, Ollama and OpenAI jars from Central carry a valid signature by the release
+  key, match byte for byte the ones the release build left in `~/.m2`, have all entries dated
+  `2026-12-20 00:00`, and the three provider jars carry their `META-INF/services` entry.
+
+**Tag, GitHub release, documentation and snapshot return:**
+
+- annotated tag `v0.5.0` created on `main` at `9e1e217` after the publish and pushed;
+- GitHub release `v0.5.0` created as latest, carrying the `0.5.0` CHANGELOG notes including the
+  *Security* section for GHSA-3465-jj5v-v897 (ADR-0068);
+- the six dependency snippets — four in the README including the BOM block, one in the tutorial,
+  one in the reference — the README's status line and LangChain4j line, the reference's current
+  release and pin note, and `AGENTS.md`'s Project state move to `0.5.0`;
+- `dev` returns to `0.6.0-SNAPSHOT` with `[Unreleased]` reopened in `CHANGELOG.md` and
+  `project.build.outputTimestamp` kept at `2026-12-20T00:00:00Z`.
+
+### P63 — Key rules: reject, ignore, force or default a configuration key
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p63-key-policy` · [ADR-0069](../adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) (Accepted, amends ADR-0006) · [ADR-0070](../adr/0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md) (Accepted, amends ADR-0069)
+**Raised by:** the owner on 2026-12-18
+
+#### Why
+
+An application sometimes needs to say what its configuration files may not contain, or what to
+use when they are silent. The owner gave two cases. A model rejects a `temperature` other than
+its default, and today the error arrives at the first request. An application needs request
+logging off, whatever a file says, because the requests hold personal data.
+
+The only way to refuse a value today is a custom properties handler. It receives the finished
+`LlmConfig` and cannot tell a value the file wrote from a default. ADR-0069 decides the shape:
+rules are declared in code, they run on the raw block before the library's defaults, and their
+effects are visible on the bundle. This entry plans the work.
+
+#### What is already known
+
+Read on `dev` at `d7f9f8b` on 2026-12-21:
+
+- `SnapshotLoader` builds each block as `LlmConfig.fromBlock(name, block.toConfig().withFallback(defaults))`,
+  at about line 160. The rules must run before `withFallback(defaults)`.
+- `LlmBundle` is a public record with six components. The repository constructs it in one place,
+  `SnapshotLoader`, at about line 271.
+- `LlmRegistry.Builder` has no policy method. `keyPolicy(KeyPolicy)` is new.
+- No code converts a Java value to a HOCON value yet. The conversion is new code.
+- The reuse check is `carried.config().equals(config)`. After this work it must also compare the effects.
+
+#### What to do
+
+1. **Decide ADR-0069.** The owner accepts it, or changes it. On acceptance its status becomes
+   `Accepted`, and ADR-0006 gets an `Amends` line.
+2. **Add the types** to the core package: `KeyPolicy` with its `Builder`, `PolicyRule`,
+   `BlockScope`, `KeyRule`, `ConfigKey`, `PolicyEffect` and `Effect`. The names are provisional.
+   Check them against the package and the glossary before writing.
+3. **Apply the policy** to each raw block in `SnapshotLoader`, before `withFallback(defaults)`.
+4. **Add `policyEffects()` to `LlmBundle`.** This changes the canonical constructor of a public
+   record. Record the break under *Changed* in the CHANGELOG, and check whether any test or
+   example builds a bundle by hand.
+5. **Add `LlmRegistry.Builder.keyPolicy(KeyPolicy)`**, with `KeyPolicy.none()` as the default.
+6. **Convert rule values** with `ConfigValueFactory`. A `Duration` becomes a HOCON duration in
+   milliseconds, not `java.time` text. Test each type.
+7. **Reject an unreachable rule in `build()`** (ADR-0069, point 5). Test it.
+8. **Test offline, with no provider.** One test per action per scope. A `REJECT` on a reload
+   leaves the previous snapshot live. A `store` of a text that violates `REJECT` is refused. A
+   registry with no policy gives the same bundles as before. A reload that changes only an effect
+   rebuilds the bundle. The existing tests pass without edits, except where one names the bundle
+   constructor.
+9. **Document it.** A section on key rules in part 2 of the manual. The `temperature is deprecated
+   for this model` row of the error table gets the `REJECT` rule as its prevention. One paragraph
+   in the architecture section of this file, pointing to ADR-0069.
+10. **Run the mutation tests by hand** on core, on a tree that has stopped moving (ADR-0043).
+11. **No live run.** Nothing in this entry calls a model, so the integration tests do not change.
+
+#### The owner's answers, 2026-12-21
+
+- **Secrets in messages:** never printed, for `api-key` and `memory`. As proposed.
+- **When effects are recorded:** as proposed. `FORCED` whenever the rule applies, `IGNORED` only
+  when the file set the key, `DEFAULTED` only when it did not.
+- **Level of `DEFAULTED`:** `DEBUG`.
+- **`memory`:** all four actions in the first version, not only `REJECT` and `IGNORE`. The value
+  is the existing public `MemoryConfig`, so no new type is needed. A `force` replaces the file's
+  whole `memory` block; it does not merge, because fields of two variants cannot be mixed.
+- **The names:** `KeyPolicy`, `KeyRule`, `ConfigKey`, `BlockScope` and `PolicyEffect` stay.
+
+ADR-0069 is `Accepted` with these answers, and ADR-0006's status line names the amendment.
+
+#### What was done
+
+- **Five public types** in the core package: `KeyPolicy` (with `Builder`), `KeyRule` (with
+  `Action`), `ConfigKey`, `BlockScope`, `PolicyEffect` (with `Effect`). `PolicyRule` is a
+  package-private record inside `KeyPolicy`, so the plan's eight public types became five.
+- **The builder has `forAll`, `forProvider`, `forBlock` and `forModel`**, plus
+  `rule(BlockScope, ConfigKey, KeyRule)`. An unreachable rule is refused when it is added, with
+  an `IllegalArgumentException`, not at `build()`: the stack trace then points at the line that
+  added it. An identical model-name glob counts as the same scope.
+- **`SnapshotLoader`** applies the policy to `block.toConfig()` before `withFallback(defaults)`.
+  The log lines are written only after the whole snapshot is built.
+- **`LlmBundle`** has `policyEffects` as its last component. The six-argument constructor is
+  kept and gives an empty list, so the break the plan expected for callers who build a bundle by
+  hand does not happen. No test or example built one by hand.
+- **`ReloadChange.between` also compares the effects.** The plan did not list this. Without it,
+  a file that stops setting an ignored key parsed to the same configuration, the rebuilt bundle
+  was dropped because the reload saw no change, and the old `IGNORED` report stayed live. A
+  test covers it.
+- **A `Duration` is written in nanoseconds**, not milliseconds as the plan said, so that
+  `Duration.ofMillis(1500)` or a sub-millisecond value is not rounded. Every rule value carries
+  the rule as its origin, so a validation error names the rule.
+- **Documentation:** a *Key rules* section in part 2 of the manual, a builder row, the bundle and
+  `PolicyEffect` in *Records*, two `KeyPolicy` rows in *Logging*, and three rows in
+  *Troubleshooting*, including the `REJECT` prevention on the `temperature is deprecated` row.
+  The architecture paragraph went to `AGENTS.md`, where that section is, not to this file.
+- **CHANGELOG** under *Unreleased*: *Added* for the rules, *Changed* for the bundle component and
+  for the reload report.
+
+- **`KeyPolicy.isEmpty()` was removed before merge.** Nothing used it, and the mutation run
+  showed that no test could tell its answer apart.
+- **An eighth example, `KeyRules`** (`./run-rules.sh`), added on 2026-12-22 at the owner's
+  request. It is free and sends no request: an unreachable rule refused, all four actions on two
+  blocks with `policyEffects()` printed, a reload refused by a `reject`, and a reload whose only
+  change is an effect reported as `updated`. Its output was checked by running it. `mvn -q`, which
+  the run scripts use, hides the log of a program run by `exec:java`, so the three `WARN` lines
+  appear only without `-q`; the Javadoc, the `--help` and the manual say so. The README, the
+  manual's *Examples* table, `AGENTS.md` and the other seven scripts now count eight.
+
+- **Review fixes, 2026-12-23:**
+  - **`base-url` user-info redaction:** `KeyPolicy.replaced` now passes string `base-url` values
+    through `LlmConfig.withoutUserInfo`, and prints only the HOCON type name if a malformed
+    non-string `base-url` is replaced, so credentials in a URL never reach a `WARN` log.
+  - **Rule attribution on validation failures (ADR-0069, point 7):** `LlmConfig`'s constructor
+    and `SnapshotLoader`'s capability checks operate on Java values after `ConfigOrigin` is
+    gone, so `ConfigKey.toHocon`'s origin never appeared in most validation errors. `Applied`
+    now attributes validation failures from `LlmConfig.fromBlock`, `validateCapabilities`,
+    `factory.validate` and `requireProduced` to the applied rule(s) whose key path the message
+    names (with word-boundary matching after stripping the `llm.<name>` prefix). `ConfigKey`
+    now also uses the two-argument `ConfigValueFactory.fromAnyRef`/`fromMap(..., origin)`
+    overloads, and catches `Duration.toNanos()` overflow as a `ConfigValidationException`
+    naming the rule.
+  - **`Double.NaN` temperature validation:** `LlmConfig` now checks `Double.isNaN` explicitly
+    (`KeyRule.force(Double.NaN)` previously bypassed `< 0.0 || > 2.0`), and `KeyPolicy.sameValue`
+    compares doubles with `Double.compare`.
+  - **Semantic `memory` comparison in `sameValue`:** `KeyPolicy.sameValue` now parses the raw
+    `memory` sub-block through a package-private `LlmConfig.parseMemory` helper instead of
+    `unwrapped().equals`, so a `token-window` omitting `allow-remote-token-counting`, a cleared
+    `= null` field from a lower layer, or a HOCON coercion no longer emits a false `WARN`.
+  - **Malformed dotted-key parents and `= null` under `ignore()`:** verified via `javap` on
+    Typesafe Config `1.4.9` that `SimpleConfig.hasPath("moderation.enabled")` returns `false`
+    rather than throwing when `moderation = true`, making the old `catch (ConfigException)`
+    unreachable and letting `force`/`defaultTo` overwrite `moderation = true` silently.
+    `applyOne` now refuses a non-object parent explicitly, and `IGNORE` always calls
+    `block.withoutPath(key.path())` so a `= null` cleared in a higher layer does not shadow
+    the library's defaults.
+  - **Deferred logging on `store()` rollback:** `SnapshotLoader.load` now returns a
+    package-private `Loaded<T>` holding the staged map and `toLog`; `LlmRegistry` calls
+    `logEffects()` only after publish (and, for `store()`, after `staged.commit()`).
+  - **Glob `Pattern.DOTALL`, value equality on `KeyRule`/`KeyPolicy`, raw-type guard, and docs
+    alignment:** `BlockScope.compile` uses `Pattern.DOTALL`; `KeyRule` and `KeyPolicy`
+    implement `equals`/`hashCode`; `KeyPolicy.Builder.rule` rejects raw-type value mismatches;
+    `KeyPolicy.Message` uses an explicit `Level` enum; stale pre-ADR-0069 diff wording in
+    `LlmRegistry`, `SnapshotLoader`, `part-2-reference.md`, `README.md` and the missing `rules`
+    entry at `AGENTS.md:246` were updated.
+
+- **Second review, 2026-12-23.** An independent pass over the branch after the fixes above. Each
+  finding was reproduced by running the branch, and the owner approved the changes the same day:
+  - **The rule named in an error could be the wrong one.** The attribution added by the first
+    review searched the whole message for the key, and a message holds file paths: with a rule on
+    `timeout`, a wrong `temperature` in a file called `timeout.conf` was reported as "set by key
+    rule #1". `memory/app.conf` did the same. `ConfigValidationException` now carries the key it
+    is about, package-private, and the rule is found by that. Only a provider's refusal is still
+    searched, because a factory receives an `LlmConfig` and never sees a path.
+  - **A refusal while the bundle is built did not name the rule.** `defaultTo` a `TokenWindow` on
+    an OpenAI model the tokenizer does not know failed inside `createTokenCountEstimator`, about a
+    `memory` the file does not have. The four `create` calls now go through the same step as
+    `validate`. A malformed forced `base-url` is not such a case: all six providers accept it when
+    they build the model.
+  - **`reject` named the wrong line for a substitution.** `api-key = ${VAR}` was reported at
+    `env variables`, and `temperature = ${shared.t}` at the line of `shared.t`, with the advice to
+    remove it. Resolving replaces the origin, so it is now read from the merged layers before
+    they are resolved. A block that is itself a substitution still cannot be read, and the
+    message then says `value from …`.
+  - **An edit that a `force` overrides at run time was silent.** ADR-0070 decides it: a reload
+    that keeps the bundle now warns about a value that was not there at the last accepted load.
+    This includes a new value of an ignored key.
+  - **No test noticed when the log lines were not written.** With the three calls to
+    `logEffects()` removed from `LlmRegistry`, all 309 core tests passed, and the class was not
+    among those the mutation run covered. Core's tests now have an SLF4J binding of their own,
+    `RecordingLogs`, which adds no dependency.
+  - **`temperature = NaN` in a file was accepted by `0.5.0`**, measured with the artifact from
+    Central, and is refused since the first review. The CHANGELOG said that nothing changes
+    without a policy; it now has a *Fixed* entry. The comment in `LlmConfig` said only a rule can
+    bring a `NaN`, and a file can too.
+  - **A misspelled scope does nothing, in silence**, for example `forProvider("opnai", ...)`. It
+    stays that way, because a reload may add the block later, and the manual now says so.
+
+- **Third review, 2026-12-23:**
+  - **`docs/manual/README.md` still said "four of the seven are free"** and omitted `KeyRules`;
+    updated to five of the eight.
+  - **Two `javac` unused-resource warnings** in `KeyPolicyTest` (`buildWritesTheLines` and
+    `aNestedKeyAndAWarningAreFoundTheSameWay`) cleared so core compiles with zero warnings.
+  - **Stale pre-ADR-0069 diff wording** updated in `LlmConfig` and `ReloadChange` Javadoc and in
+    `docs/manual/part-2-reference.md` (*Records*, *Exceptions*, and *Troubleshooting* for forced
+    secret keys); ADR-0069 and ADR-0070 citations linked in `CHANGELOG.md` and
+    `part-2-reference.md`.
+  - **Forced `timeout` formatting and overflow path:** `KeyPolicy.replaced` now prints a forced
+    `Duration` with `Duration.toString()` (e.g. `PT1M`) instead of nanoseconds, and
+    `ConfigKey.durationValue` includes `llm.<name>.timeout` when `toNanos()` overflows.
+
+- **Fourth review, 2026-12-23**, of the third one's commit:
+  - **`PT1M` in the log could not be copied into the file.** HOCON refuses it with `Could not
+    parse time unit 'M'`, while the nanoseconds it replaced were accepted. The `WARN` now prints
+    the forced value as `"60s"`, `"1500ms"` or, below a millisecond, `"1500ns"`, and a test puts
+    the printed value back in the file. The value given to the parse stays in nanoseconds, as
+    ADR-0069 point 7 says.
+  - **`ConfigKey` had a second constructor and an interface of its own only for the overflow
+    message.** `toHocon` now catches the `ArithmeticException` and has the path already. The
+    message ends in `(set by key rule #1 …)`, like the others. The interface also took
+    `durationValue` out of the mutation run: the total stayed at 351 because `replaced` gained one
+    mutant while `durationValue` lost its only one.
+  - **"Always something about the text"** was said of `ConfigValidationException` in the manual and
+    in its Javadoc. A rule can give an invalid value, or remove a key the provider needs, and then
+    the text is correct. Measured with `force(3.0)` on `TEMPERATURE` and a `store()` of a valid
+    text. Both places now name the exception.
+  - **The fifth survivor of the second review was dated wrong**, as found before that review. It
+    was in `attributeProviderRefusal`, which that review added.
+
+- **README and tutorial, 2026-12-23:** added a *Key rules* section with a `KeyPolicy` example and
+  an opening pointer in `README.md` (plus the logging link), and an offline *Key rules* section in
+  `docs/manual/part-1-tutorial.md` with the captured output of `./run-rules.sh`.
+- **A check of those documents, 2026-12-23**, against the code and a run of the example, found seven
+  things. No code changed:
+  - **README and tutorial said that every rule that can never apply is refused.** The builder
+    refuses one only when an earlier rule on the same key covers every block or has the same scope,
+    as ADR-0069 and the reference say. Measured: `ignore()` on `claude-*` and then `reject()` on
+    `claude-sonnet-5*` is accepted, and the `reject` never applies. Both now use the reference's
+    wording, and the reference names the pattern case.
+  - **Nothing said that key rules are not in `0.5.0`**, while the dependency snippets install it.
+    P49 met the same problem and added a note. The README, the reference and the tutorial's section
+    now have one. It does not point at `main`, as P49's did, because `main`'s README still says
+    `0.4.0`. **The `0.6.0` release has to remove these three notes** when it updates the snippets.
+  - **"Without secret values"** suggested that `policyEffects()` lists the other values. A
+    `PolicyEffect` has a key and an effect, and never a value.
+  - **The README did not say that the first rule that covers a block decides.**
+  - **The README's *Why* had no point about key rules**, but called its four points "the whole
+    library" and said that each example demonstrates one of them. Key rules are now the fifth.
+  - **The README's table of `LlmBundle` components left out `policyEffects()`.**
+  - **The tutorial's contents said "three deliberate failures"** for step 6, which has had four
+    since `1460d10` (2026-09-07).
+
+#### Mutation tests, 2026-12-21 and 2026-12-23
+
+PIT on the new and changed classes with the module's own configuration and `-DtargetClasses`
+narrowed to them:
+
+- **2026-12-21 first run (8 classes): 33 mutants not killed** — 25 survived, 8 with no coverage.
+  Almost all were in the log messages. Adding 9 tests (7 calling `KeyPolicy.apply` directly in
+  `Messages`, plus `theKeys` and `scopesHaveValueEquality`) brought the second run to 170
+  mutants, 166 killed (98%). That run misclassified `BlockScope.stringAt` returning `""` as
+  equivalent: `BlockScope.modelName("*")` is non-blank and its glob matches `""`, so a block
+  with a non-text `model-name` would falsely match.
+- **2026-12-23 post-review run (9 classes: `KeyPolicy*`, `KeyRule*`, `ConfigKey*`,
+  `BlockScope*`, `PolicyEffect*`, `LlmBundle*`, `ReloadChange*`, `SnapshotLoader*`,
+  `LlmConfig*`):** **254 mutants, 249 killed, test strength 98%, 0 without coverage.**
+  `BlockScope.stringAt` is now killed by `forModel("*")` against missing/non-text `model-name`.
+  The five survivors are accepted:
+  - `SnapshotLoader$Loaded.logEffects` (`forEach`) and `KeyPolicy$Applied.log` (`Level.WARN`
+    branch): they write to SLF4J, which core's tests do not bind. What is written and when
+    `toLog` is populated are tested; delivery to a binding is SLF4J's part.
+  - `BlockScope.hashCode`, `KeyRule.hashCode` and `KeyPolicy.hashCode` returning `0`: legal
+    hashes; equality is tested for all three.
+- **2026-12-23, after the second and third reviews (the nine classes, plus `LlmRegistry*`,
+  `ConfigLoader*` and `ConfigValidationException*`):** **351 mutants, 347 killed (99%), 0 without
+  coverage.** The four survivors are the three `hashCode` above and `Optional.empty()` replaced by
+  itself in `LlmRegistry.reload`, an equivalent mutant. The two that wrote to SLF4J are killed now,
+  and the new `Duration` branch in `KeyPolicy.replaced` is killed by
+  `KeyPolicyTest.Messages.eachTypedComparisonNoticesADifference`. The first run of the second
+  review had a fifth survivor that was a real gap: nothing tested a provider's refusal of a block
+  named like a key.
+- **2026-12-23, after the fourth review (the same 12 classes):** **361 mutants, 357 killed (99%),
+  0 without coverage**, with the same four survivors. The new `inHoconUnits` has nine, all killed.
+
+#### Verified
+
+On 2026-12-23, on this branch, after the fourth review and README/tutorial additions:
+
+- `mvn clean verify` from the root (non-root user): BUILD SUCCESS across all 10 modules, 423 tests,
+  0 failures, 0 skipped, 0 compiler warnings in core. Core runs 332 tests, of which 61 are in
+  `KeyPolicyTest`.
+- `./run-rules.sh` ran against the installed artifacts and its captured output matches the block
+  in `docs/manual/part-1-tutorial.md`.
+- `build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems found.
+
+Before it, after the third review:
+
+- `mvn clean verify` from the root (non-root user): BUILD SUCCESS across all 10 modules, 419 tests,
+  0 failures, 0 skipped, 0 compiler warnings in core. Core runs 328 tests, of which 57 are in
+  `KeyPolicyTest` and 45 in `LlmConfigTest`.
+- PIT on the 12 new/changed classes: 351 mutants, 347 killed (99%), 0 uncovered.
+- `./run-rules.sh` and `mvn -pl modelrack4j-examples exec:java` without `-q` ran and printed all
+  four steps and the three `WARN` lines as expected.
+- `build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems found.
+
+Before it, after the second review:
+
+- `mvn clean verify` from the root: BUILD SUCCESS across all 10 modules, 419 tests, 0 failures. Two
+  were skipped, because the run was made as `root`, which ignores the file permissions they rely
+  on. Core runs 328 tests, of which 57 are in `KeyPolicyTest`.
+- The findings of the second review were run again as a separate program against the fixed
+  classes, with a real SLF4J binding: each message and log line is as described above.
+- The `KeyRules` example ran and printed all four steps as before.
+- `build/check-docs.py`: 70 ADRs, no problems found.
+
+Before it, after the first review:
+
+- `mvn clean verify` from the root: BUILD SUCCESS across all 10 modules (400 tests total, 0
+  failures, 0 skipped). Core runs 309 tests, of which 39 are in `KeyPolicyTest` and 44 in
+  `LlmConfigTest` (including `Double.NaN` and infinities); the six provider modules (89 tests)
+  and the examples (2 tests) pass unchanged.
+- `./run-rules.sh` ran against the installed artifacts and printed all four steps as expected.
+- `mvn -pl modelrack4j-core javadoc:javadoc`: no warning on the new or changed types (the 7
+  pre-existing warnings are on `ReloadFailure`, `MemoryConfig`, `ReloadChange`,
+  `StaleLayerException` and `UnknownConfigurationException`).
+- `build/check-docs.py`: checked 69 ADRs and 85 tracked markdown files, no problems found.
+- No live run. Nothing in this entry calls a model.
+
+### P64 — Core validation and edge-case fixes
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p64-core-validation-and-edge-fixes`
+**Raised by:** audit of `modelrack4j-core` on 2026-12-23
+
+#### What was found and fixed
+
+1. **`moderation` set to a non-block value (`LlmConfig.fromBlock`).** Reading
+   `reader.has("moderation.enabled")` alone let Typesafe Config return `false` when a block
+   wrote `moderation = true`, so without a `KeyPolicy` rule on `MODERATION_ENABLED` it fell
+   through to `requireNoUnknownKeys` and reported `moderation` as an unknown key. Added
+   `readModeration(name, reader)`: when `moderation` is present and not a `ConfigObject`, it
+   throws `ConfigValidationException` (`llm.<name>.moderation must be a block, but is of type
+   ... (...)`), matching `KeyPolicy` and `readCustomProperties`. `moderation = {}` and
+   `moderation = null` disable moderation cleanly, and `moderation { typo = true }` is still
+   caught by `requireNoUnknownKeys`.
+2. **`MemoryConfig` range validation context and ordering (`LlmConfig.readMemory`, `fromBlock`,
+   `parseMemory`).** `readMemory` previously built `MessageWindow` / `TokenWindow` before
+   `requireNoUnknownKeys` ran, which dropped `llm.<name>` and the value origin from range
+   errors and let `max-messages = 0` shadow an unknown key in the same block. Construction is
+   now deferred through `Supplier<Optional<MemoryConfig>>` until after `requireNoUnknownKeys`
+   and `rethrowFirstMissing` in both `fromBlock` and `parseMemory`, removing the `anyMissing`
+   / `built` workaround from `BlockReader` and `LlmConfig`. Range errors from parsed blocks
+   now report `llm.<name>.memory.max-messages must be greater than 0, was ... (<origin>)`
+   (and the equivalent for `max-tokens`); direct `MemoryConfig` constructors are unchanged.
+3. **`Duration.toNanos()` overflow on `debounce` (`LlmRegistry.Builder.debounce`,
+   `FileChangeNotifier.of`).** A large positive duration (such as `Duration.ofDays(300_000)`)
+   passed both doors and later failed with an undocumented `ArithmeticException` in
+   `ConfigWatcher.<init>`. Both methods now validate `debounce` through package-private
+   `FileChangeNotifier.validateDebounce`, catching `ArithmeticException` and throwing
+   `IllegalArgumentException("debounce is out of range, was " + debounce, overflow)`. Javadoc
+   on both methods was updated.
+4. **`LlmRegistry.storeIfUnchanged` when `target.text()` returns `null`.** Re-reading the
+   layer previously threw a bare `NullPointerException` on `current.equals(expected)`. It now
+   guards `current == null` and throws `ConfigValidationException("Configuration source '" +
+   target.id() + "' returned no text")`, with Javadoc updated.
+5. **`LlmConfig` compact constructor null-handling documentation.** Inspected `LlmConfig` and
+   `LlmConfigTest`: `LlmConfigTest.nullRequiredValuesAreRejected` explicitly expects
+   `ConfigValidationException` for `null` `modelName` (matching `provider`), while `name`,
+   `timeout`, `customPropertiesText` and the `Optional` wrappers throw `NullPointerException`.
+   Preserved this runtime contract for compatibility and updated the compact constructor
+   Javadoc (and `fromBlock`) to document both `@throws NullPointerException` and
+   `@throws ConfigValidationException` accurately.
+
+#### Tests added
+
+- Regression tests for all five fixes in `LlmConfigTest`, `KeyPolicyTest`, `ConfigSourceTest`,
+  and `ConfigStoreTest` (including `LlmConfig` null-component matrix, `moderation = true` /
+  `{}` / `null` / `{ typo = true }` / unrelated `KeyPolicy` rule, `memory` range errors and
+  unknown-key/missing-key precedence in both `fromBlock` and `parseMemory`, `debounce`
+  overflow and `Long.MAX_VALUE` nanos boundary, and `storeIfUnchanged` with a `null`-returning
+  `WritableConfigSource`).
+- Empty `memory {}` without `memory.type` in `LlmConfigTest`.
+- Strengthened `hashCode()` assertions for `BlockScope`, `KeyRule`, and `KeyPolicy` in
+  `KeyPolicyTest` using deterministically distinct pairs, killing all three
+  `PrimitiveReturnsMutator` survivors noted in P63.
+- `FakeNullTokenEstimationProviderFactory` and tests in `LlmRegistryTest` for
+  `factory.tokenEstimation() == null` under `token-window`, plus package-private
+  `SnapshotLoader.indexFactories(Iterable<ProviderFactory>)` tested directly for `null`/blank
+  and duplicate `providerId`.
+
+#### Verified
+
+On 2026-12-23, on this branch:
+
+- `mvn clean install` across all 10 modules: BUILD SUCCESS, 435 tests (344 in core, 89 across
+  the 6 provider modules, 2 in examples), 0 failures, 0 errors, 0 skipped, 0 compiler warnings,
+  0 new Javadoc warnings.
+- Targeted PIT mutation run on the changed classes: all 3 `hashCode()` `PrimitiveReturnsMutator`
+  survivors killed (`PrimitiveReturnsMutator` 5/5), 0 uncovered mutants; a surviving
+  `rethrowFirstMissing` mutant in `LlmConfig.parseMemory` was caught and killed by adding a
+  missing-key assertion on `parseMemory` in `LlmConfigTest`.
+- `python3 build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems
+  found.
+- No live run. Nothing in this entry calls a model.
+
+### P65 — Watcher deadline arithmetic and coverage
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p65-watcher-timing-and-coverage`
+**Raised by:** audit of `modelrack4j-core` watcher and file-source code on 2026-12-23
+
+#### What was found and fixed
+
+1. **`ConfigWatcher.waitMillis()` wraparound, `Long.MAX_VALUE` sentinel, and rounding overflow.**
+   `waitMillis()` previously initialised `long deadline = Long.MAX_VALUE`, merged the retry
+   deadline with `Math.min(deadline, retryAt)`, and checked `deadline == Long.MAX_VALUE` to
+   detect "no deadline". When both a debounce and a re-registration retry were active across
+   `System.nanoTime()` wraparound (positive to negative), `Math.min` chose the wrapped negative
+   timestamp instead of the earlier positive one; a real deadline equal to `Long.MAX_VALUE` was
+   misclassified as no deadline; and `(remaining + 999_999) / 1_000_000` overflowed to a
+   negative number for `remaining > Long.MAX_VALUE - 999_999` (reachable since P64 permits
+   `Duration.ofNanos(Long.MAX_VALUE)`). Extracted package-private
+   `ConfigWatcher.waitMillis(long now, boolean pending, long debounceDeadline, boolean hasLost, long retryAt)`
+   called by the instance method: it compares signed remaining durations (`debounceDeadline - now`
+   and `retryAt - now`) using the boolean flags rather than a sentinel, preserves the `<= 0 -> 1`
+   anti-spin invariant, and rounds positive remainders up via division and remainder
+   (`remaining / 1_000_000L` plus `1` when `remaining % 1_000_000L != 0`) without overflow.
+   Verified against JDK `AbstractWatchService.poll` / `LinkedBlockingDeque.pollFirst` /
+   `TimeUnit.toNanos` bytecode that `awaitEvent()` handles the maximum returned value
+   (`9_223_372_036_855L` ms) cleanly because `TimeUnit.MILLISECONDS.toNanos` saturates at
+   `Long.MAX_VALUE`.
+2. **Parent-directory symlink caveat (`ConfigWatcher.group`).** Documented in `group`'s
+   `@implNote` that `parent.toRealPath()` resolves symbolic links on the parent or any ancestor
+   directory (needed to deduplicate registrations), so swapping a symlink on a parent or
+   ancestor directory itself is not detected — only changes or symlink swaps inside the watched
+   directory (such as a Kubernetes ConfigMap's `..data` link) are observed.
+3. **Redundant path normalisation (`WritableFileConfigSource`).** Removed the redundant
+   `.toAbsolutePath().normalize()` calls on `file` in `requireIncludeCanBeValidated` and
+   `describeReplacedFile`; the compact constructor already stores `FileBacked.stored(file)`,
+   matching `destination()`.
+
+#### Tests added
+
+- `ConfigWatcherTest` (8 tests): deterministic unit tests for `ConfigWatcher.waitMillis(...)`
+  covering neither deadline active (`-1`), single active deadline (ignoring the inactive one),
+  both active (debounce earlier and retry earlier), expired/due deadlines (`0`, negative,
+  `Long.MIN_VALUE` -> `1`), ceiling millisecond rounding (`1`, `999_999`, `1_000_000`,
+  `1_000_001`, `2_000_000`, `2_000_001` ns), `System.nanoTime()` wraparound across
+  `Long.MAX_VALUE` to `Long.MIN_VALUE` in both directions, valid deadlines equal to
+  `Long.MAX_VALUE`, and huge remaining durations up to `Long.MAX_VALUE`
+  (`9_223_372_036_855L` ms).
+- `ConfigSourceTest` (2 tests): `FileChangeNotifier.start` throwing `UncheckedIOException` when
+  a watched file's parent directory is missing (verifying `state` stays `NEW` on retry,
+  `close()` succeeds safely, and a subsequent `start()` reports `CLOSED`) and when a configured
+  path has no parent directory (filesystem root).
+- `ReloadTest` (1 test): `lostDirectoryRetriesUntilRecreated`, deleting a watched directory,
+  waiting via `RecordingLogs` until `ConfigWatcher.reregisterIfDue` logs a failed retry
+  (`cannot re-register`) while absent, atomically moving a replacement directory into place,
+  and verifying both the recovery reload and a follow-up edit reload.
+
+#### Verified
+
+On 2026-12-23, on this branch:
+
+- `mvn clean install` across all 10 modules: BUILD SUCCESS, 446 tests (355 in core, 89 across
+  the 6 provider modules, 2 in examples), 0 failures, 0 errors, 0 skipped, 0 compiler warnings in
+  core, 0 new Javadoc warnings.
+- `ReloadTest` and `ConfigWatcherTest` run 3 consecutive times: 3/3 BUILD SUCCESS (32 tests per
+  run, 0 failures, 0 flakes).
+- JaCoCo on `modelrack4j-core` (before -> after):
+  - `FileChangeNotifier.java`: line 40/43 (93.0%) -> 43/43 (100.0%), branch 9/10 (90.0%) ->
+    10/10 (100.0%), instruction 154/163 (94.5%) -> 163/163 (100.0%).
+  - `ConfigWatcher.java`: line 125/141 (88.7%) -> 137/146 (93.8%), branch 50/56 (89.3%) ->
+    56/60 (93.3%), instruction 488/535 (91.2%) -> 529/554 (95.5%).
+  - Overall `modelrack4j-core`: line 1316/1358 (96.9%) -> 1331/1363 (97.7%), branch 486/512
+    (94.9%) -> 493/516 (95.5%), instruction 6080/6252 (97.2%) -> 6126/6267 (97.8%).
+- `python3 build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems
+  found.
+- No live run. Nothing in this entry calls a model.
+
+### P66 — Provider SPI contract, test coverage and warning cleanup
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p66-providers-contract-and-tests`
+**Raised by:** audit of `ProviderFactory` and the six provider modules on 2026-12-23
+
+#### What was found and fixed
+
+1. **`ProviderFactory.createStreamingChatModel` Javadoc (both overloads).** Both
+   `createStreamingChatModel(LlmConfig)` and `createStreamingChatModel(LlmConfig, ModelContext)`
+   documented `@return the streaming model, or empty when streaming is false`. In fact
+   `SnapshotLoader` invokes `createStreamingChatModel` only when `config.streaming()` is `true`,
+   and all six provider factories unconditionally return `Optional.of(...)` regardless of that
+   flag. Updated both overloads to state the real contract: core calls the method only when
+   `config.streaming()` is `true`, so factories do not need to check the flag and return empty
+   only when the provider does not support streaming. Checked `docs/manual/part-2-reference.md`;
+   it lists only the signatures and contains no contradicting prose.
+2. **Six `javac` warnings in `CountingPort.java:116`.** All six provider test helpers opened
+   `try (Socket ignored = socket.accept())`, triggering `-Xlint:try` (*auto-closeable resource
+   ignored is never referenced in body of corresponding try statement*). Replaced across all six
+   copies with an explicit `try { accepted.incrementAndGet(); } finally { client.close(); }`,
+   preserving the count-before-close ordering and closing the socket without `@SuppressWarnings`.
+3. **Wraparound-unsafe deadline comparison in all six `*ProviderIT.java` files.** Replaced
+   `System.nanoTime() < deadline` with `System.nanoTime() - deadline < 0` in `awaitEvents`
+   across `OpenAiProviderIT`, `AnthropicProviderIT`, `GeminiProviderIT`, `GlmProviderIT`,
+   `OllamaProviderIT` and `MistralProviderIT`.
+
+#### Tests added and LangChain4j 1.25.0 inspectability check
+
+- `OllamaProviderFactoryTest` (3 tests): `directCallWithoutBaseUrlThrows` (covering
+  `baseUrl(config)` `orElseThrow` on `createChatModel` and `createStreamingChatModel`),
+  `ordinaryConfigurationValidates` (`validate(config)`), and `capabilitiesMatchTheMatrix`
+  (`createStreamingChatModel` present, `createModerationModel` and `createTokenCountEstimator`
+  empty).
+- `AnthropicProviderFactoryTest`, `GeminiProviderFactoryTest` and `GlmProviderFactoryTest`
+  (2 tests each): `directCallWithoutApiKeyThrows` (covering `apiKey(config)` `orElseThrow` on
+  all direct entry points) and `omittedTemperatureIsNotInvented` (`Optional.empty()` leaves
+  `defaultRequestParameters().temperature()` `null` on both chat and streaming models, matching
+  OpenAI, Ollama and Mistral).
+- `MistralProviderFactoryTest` (1 test): `directCallWithoutApiKeyThrows` (covering
+  `apiKey(config)` `orElseThrow` on `createChatModel`, `createStreamingChatModel` and
+  `createModerationModel`).
+- `OpenAiProviderFactoryTest`: verified already at 100.0% line, branch and instruction coverage.
+- **Public inspectability of `timeout`, `logRequests` and `logResponses` in LangChain4j
+  `1.25.0`:** checked all 16 model classes (`*ChatModel`, `*StreamingChatModel`,
+  `*ModerationModel`, `*TokenCountEstimator`) and all 6 `*ChatRequestParameters` classes via
+  `javap -public`. Public APIs expose `provider()`, `defaultRequestParameters().modelName()`,
+  `defaultRequestParameters().temperature()`, `listeners()` and moderation `modelName()`, while
+  `baseUrl` and OpenAI's omitted `Authorization` header are verified locally against loopback
+  sockets. None of the 16 model classes exposes public getters for `timeout`, `logRequests` or
+  `logResponses` (they live inside private internal HTTP client wrappers). Provider modules also
+  carry no SLF4J test provider (SLF4J defaults to NOP), and stalling-socket timeout probes would
+  contend with upstream default `maxRetries` backoff across six HTTP stacks. No `setAccessible`
+  reflection hacks were added.
+
+#### Verified
+
+On 2026-12-23, on this branch:
+
+- `mvn clean install` across all 10 modules: BUILD SUCCESS, 456 tests (355 in core, 99 across
+  the 6 provider modules — 13 OpenAI, 15 Anthropic, 15 Gemini, 28 GLM, 15 Ollama, 13 Mistral —
+  and 2 in examples), 0 failures, 0 errors, 0 skipped, **0 `javac` warnings** across all 10
+  modules, 0 new Javadoc warnings.
+- JaCoCo across all 6 provider modules (before -> after):
+
+  | Module | Line | Branch | Instruction |
+  |---|---|---|---|
+  | `modelrack4j-provider-openai` | 44/44 (100.0%) -> 44/44 (100.0%) | 4/4 (100.0%) -> 4/4 (100.0%) | 197/197 (100.0%) -> 197/197 (100.0%) |
+  | `modelrack4j-provider-anthropic` | 39/40 (97.5%) -> 40/40 (100.0%) | 0/0 (n/a) | 151/158 (95.6%) -> 158/158 (100.0%) |
+  | `modelrack4j-provider-gemini` | 39/40 (97.5%) -> 40/40 (100.0%) | 0/0 (n/a) | 161/168 (95.8%) -> 168/168 (100.0%) |
+  | `modelrack4j-provider-glm` | 41/42 (97.6%) -> 42/42 (100.0%) | 4/4 (100.0%) -> 4/4 (100.0%) | 164/171 (95.9%) -> 171/171 (100.0%) |
+  | `modelrack4j-provider-ollama` | 28/31 (90.3%) -> 31/31 (100.0%) | 0/0 (n/a) | 118/135 (87.4%) -> 135/135 (100.0%) |
+  | `modelrack4j-provider-mistral` | 43/44 (97.7%) -> 44/44 (100.0%) | 0/0 (n/a) | 164/171 (95.9%) -> 171/171 (100.0%) |
+
+- `python3 build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems
+  found.
+- No live run. The `*ProviderIT` deadline fix is compiled offline; no model was called.
+
+### P67 — API ergonomics for 0.6.0
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p67-api-ergonomics` ·
+**Produced:** [ADR-0071](../adr/0071-a-sealed-common-base-for-library-exceptions.md),
+[ADR-0072](../adr/0072-reload-listeners-unsubscribe-through-a-registration-handle.md)
+**Raised by:** API ergonomics audit for `0.6.0` on 2026-12-23 (all 6 items approved by owner)
+
+#### What changed
+
+1. **Non-throwing lookup and registry/snapshot symmetry (`LlmRegistry`, `LlmSnapshot`).** Added
+   `Optional<LlmBundle<T>> find(String)` to both `LlmSnapshot` and `LlmRegistry` (null-checked;
+   on `LlmRegistry`, a single volatile read of `bundles` avoiding TOCTOU between `contains` and
+   `get`) and `boolean contains(String)` to `LlmRegistry` mirroring `LlmSnapshot.contains`.
+2. **Varargs overloads on `LlmRegistry.Builder`.** Added `configFiles(Path...)` and
+   `sources(ConfigSource...)` delegating to the existing `List` overloads via `List.of(...)`
+   after null-checking the array, rejecting `null` arrays and `null` elements with
+   `NullPointerException`.
+3. **Type-safe `Builder.customPropertiesHandler` and `withoutCustomPropertiesHandler()`.**
+   Changed `customPropertiesHandler(CustomPropertiesHandler<U>)` to reject `null` with
+   `NullPointerException` and return a new `Builder<U>` copying all 7 other builder fields via a
+   private copy constructor (removing the `@SuppressWarnings("unchecked")` aliasing cast on
+   `this` and leaving the original `Builder<T>` unchanged). Added
+   `withoutCustomPropertiesHandler()` returning a new `Builder<Void>` copying all other fields
+   with `customPropertiesHandler = null`.
+4. **Reload listener unsubscription via `ListenerRegistration` ([ADR-0072](../adr/0072-reload-listeners-unsubscribe-through-a-registration-handle.md)).**
+   Added public `ListenerRegistration extends AutoCloseable` with non-throwing `close()`.
+   Changed `LlmRegistry.onReload` and `LlmRegistry.onReloadFailure` to return
+   `ListenerRegistration` backed by a unique internal `Registration` entry (identity equality +
+   `AtomicBoolean`) in each `CopyOnWriteArrayList`, ensuring duplicate `Consumer` registrations
+   stay independent, repeated `close()` is idempotent, closing from inside a reload or failure
+   callback is safe, and closing another registration during a reload skips it immediately.
+5. **Public `LlmConfig.builder()` and `toBuilder()`.** Added `LlmConfig.builder()`,
+   `LlmConfig.toBuilder()`, and `LlmConfig.Builder` with defaults matching
+   `modelrack4j-reference.conf` (`timeout = 60s`, boolean flags `false`, optional fields empty,
+   `customPropertiesText = "{}"`), ergonomic nullable setters for optional fields, and `build()`
+   delegating directly to the canonical record constructor.
+6. **Sealed common base `ModelrackException` ([ADR-0071](../adr/0071-a-sealed-common-base-for-library-exceptions.md), amending [ADR-0053](../adr/0053-a-separate-exception-for-a-layer-that-cannot-be-reached.md)).**
+   Added `public abstract sealed class ModelrackException extends RuntimeException` with
+   package-private constructors permitting `ConfigAccessException`, `ConfigValidationException`,
+   `StaleLayerException`, and `UnknownConfigurationException`. Preserved ADR-0053's disjointness:
+   `ConfigAccessException` and `ConfigValidationException` remain unrelated siblings.
+
+#### Tests added
+
+24 new unit tests in `modelrack4j-core`:
+
+- `LlmRegistryTest` (+6): `NonThrowingLookup` (3 tests: present/absent on registry and
+  snapshot, `null` rejection, reload add/remove with frozen snapshot) and `ExceptionHierarchy`
+  (3 tests: sealed hierarchy and permitted subclasses, `ConfigAccessException`/
+  `ConfigValidationException` sibling disjointness, catching all four real failures as
+  `ModelrackException`).
+- `ConfigSourceTest` (+11): `VarargsOverloads` (4 tests: single/multiple precedence and array
+  mutation isolation for `configFiles(Path...)` and `sources(ConfigSource...)`, empty varargs
+  failing at `build()`, `null` array and `null` element rejection) and `ListenerUnsubscription`
+  (7 tests: closing reload and failure handles including try-with-resources, duplicate `Consumer`
+  isolation and idempotent double `close()`, closing self inside reload and failure callbacks,
+  closing another registration inside a callback skipping it immediately, `null` listener
+  rejection, concurrent multi-threaded close during reloads).
+- `CustomPropertiesTest` (+3): `null` rejection on `customPropertiesHandler`, non-aliasing
+  across intermediate `Builder<Void>` / `Builder<SupportProps>` / `Builder<String>`, and
+  `withoutCustomPropertiesHandler()` preserving all 7 other builder fields (`sources`, `watch`,
+  `debounce`, `notifier`, `chatModelListeners`, `moderationModelListeners`, `keyPolicy`).
+- `LlmConfigTest` (+4): `BuilderApi` (defaults verified equal to `modelrack4j-reference.conf`
+  via `LlmRegistry`, all 14 fields matching canonical constructor, `toBuilder()` round-trip and
+  clearing every optional field with `null`, and full validation delegation to `LlmConfig`).
+
+#### Documentation updated
+
+- `docs/adr/0071-a-sealed-common-base-for-library-exceptions.md`,
+  `docs/adr/0072-reload-listeners-unsubscribe-through-a-registration-handle.md`,
+  `docs/adr/0053-a-separate-exception-for-a-layer-that-cannot-be-reached.md` (`Status:` line
+  only), and `docs/adr/README.md`.
+- `docs/manual/part-2-reference.md`, `CHANGELOG.md`, `AGENTS.md`, `docs/tasks/README.md`, and
+  this entry.
+
+#### Verified
+
+On 2026-12-23, on this branch:
+
+- `mvn clean install` across all 10 modules: BUILD SUCCESS, 480 tests (379 in core, 99 across
+  the 6 provider modules — 13 OpenAI, 15 Anthropic, 15 Gemini, 28 GLM, 15 Ollama, 13 Mistral —
+  and 2 in examples), 0 failures, 0 errors, 0 skipped, **0 `javac` warnings** across all 10
+  modules, **0 new Javadoc warnings**.
+- `python3 build/check-docs.py`: checked 72 ADRs and 88 tracked markdown files, no problems
+  found.
+- No live run. Nothing in this entry calls a model.
+
+---
+
+### P68 — Javadoc cleanup, documentation drift fixes and audit closeout
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p68-javadoc-docs-and-audit-closeout` ·
+**Raised by:** final verification and closeout pass of the 0.6.0 audit (following P64–P67) on
+2026-12-23
+
+#### What changed
+
+1. **Javadoc warnings cleared across all 10 modules (0 `javadoc` warnings, 0 `javac` warnings).**
+   - `modelrack4j-core`: added main descriptions to the compact constructor Javadocs in
+     `ReloadFailure`, `MemoryConfig.MessageWindow`, `MemoryConfig.TokenWindow`, and
+     `ReloadChange`; documented the private serialized fields in `StaleLayerException`
+     (`layerId`, `current`) and `UnknownConfigurationException` (`configurationName`) with main
+     descriptions and `@serial` tags.
+   - All 6 provider factories (`OpenAiProviderFactory`, `AnthropicProviderFactory`,
+     `GeminiProviderFactory`, `GlmProviderFactory`, `OllamaProviderFactory`,
+     `MistralProviderFactory`): added explicit public no-arg constructors with concise Javadoc
+     comments for `ServiceLoader` instantiation, clearing the default-constructor warnings.
+2. **Unused import removed.** Removed unused `java.nio.charset.StandardCharsets` from
+   `modelrack4j-examples`'s `CatalogTest`.
+3. **Three minor documentation drifts fixed.**
+   - `docs/tasks/open-decisions.md`: updated `D1 to D9 are all settled` to `D1 to D10 are all
+     settled` (D10 was settled on 2026-09-07 under ADR-0061).
+   - `docs/adr/README.md`: moved ADR-0069 and ADR-0070 from **Process** into **Structure and
+     configuration**.
+   - `modelrack4j-examples` `AtomicSnapshot`: included `{@link KeyRules}` in the `@implNote`
+     list of free examples.
+4. **Real P67 test gap closed (caught by PIT).** Full mutation testing on `modelrack4j-core`
+   uncovered a surviving `NegateConditionalsMutator` mutant in `LlmRegistry$Registration.close`
+   (`if (closed.compareAndSet(false, true)) { list.remove(this); }`): because `notify()` skips
+   closed entries via `isClosed()`, existing tests passed even when `list.remove(this)` did not
+   run on the first `close()`, silently retaining closed registrations in the list (defeating
+   ADR-0072's leak-prevention guarantee). Added package-private `reloadListenerCount()` and
+   `failureListenerCount()` on `LlmRegistry`, added
+   `ConfigSourceTest.ListenerUnsubscription.closeRemovesRegistrationFromInternalLists()`, and
+   asserted zero remaining reload listeners at the end of
+   `concurrentCloseDuringReloadsIsThreadSafe()`.
+
+#### Verified
+
+On 2026-12-23, on this branch (OpenJDK 21.0.13.0.3, Maven 3.9.15):
+
+- `mvn clean install` across all 10 modules: BUILD SUCCESS, **481 tests** (380 in core, 99
+  across the 6 provider modules — 13 OpenAI, 15 Anthropic, 15 Gemini, 28 GLM, 15 Ollama, 13
+  Mistral — and 2 in examples), 0 failures, 0 errors, 0 skipped, **0 `javac` warnings** and
+  **0 `javadoc` warnings** across all 10 modules.
+- **PIT mutation testing on `modelrack4j-core`** (on fresh `target/classes` after `clean
+  install`; `mutations.xml` confirmed to cover all 44 mutated classes including P67's
+  `LlmConfig$Builder` and `LlmRegistry$Registration`):
+  - Full core run (before closing the `Registration.close` gap): **522 mutations**, **514
+    killed (98%)** — 513 `KILLED` + 1 `TIMED_OUT` (`LlmRegistry$Builder.chooseNotifier`, the
+    expected watcher-disable timeout) — **7 `SURVIVED`**, **1 `NO_COVERAGE`**; line coverage
+    1260/1288 (98%), test strength 99%.
+  - Classification of all 9 non-`KILLED` mutants:
+    - 1 real P67 test gap: `LlmRegistry$Registration.close:792` (`NegateConditionalsMutator`) —
+      closed and killed in the re-run below.
+    - 6 known equivalent mutants (baseline since P41/P48/P49/P54): `LlmRegistry.reload:506`
+      (`EmptyObjectReturnValsMutator`, `Optional.empty()` → `Optional.empty()`) and the 5
+      redundant `BlockReader.record` calls in `scoped`, `has`, `string`, `dbl`, and `value`
+      (lines 69, 75, 80, 109, 119; every call site already records the path via its paired
+      check/read).
+    - 1 expected timeout: `LlmRegistry$Builder.chooseNotifier:1212` (`NullReturnValsMutator`,
+      counted as killed by PIT).
+    - 1 intentionally uncovered line (baseline documented in `AGENTS.md`):
+      `WritableFileConfigSource.stage:159` (`VoidMethodCallMutator` removing `discardStaged` in
+      the `finally` cleanup branch for an I/O failure between `createTempFile` and
+      `writeString`).
+  - Targeted re-run on `io.github.maxtrezzi.modelrack4j.LlmRegistry*` after adding the leak
+    test (`LlmRegistry`, `LlmRegistry$Builder`, `LlmRegistry$Registration`): **76 mutations**,
+    **75 killed (99%)** — 74 `KILLED` + 1 `TIMED_OUT` (`chooseNotifier:1220`) — **1 `SURVIVED`**
+    (the equivalent `Optional.empty()` in `reload:506`), **0 `NO_COVERAGE`**, line coverage
+    217/217 (100%). Zero non-equivalent survivors remain anywhere in `modelrack4j-core`.
+- **JaCoCo coverage** (`org.jacoco:jacoco-maven-plugin:0.8.12`, run after PIT):
+
+  | Module | Line | Branch | Instruction |
+  |---|---|---|---|
+  | `modelrack4j-core` | 1426/1458 (97.8%) | 497/520 (95.6%) | 6515/6656 (97.9%) |
+  | `modelrack4j-provider-openai` | 45/45 (100.0%) | 4/4 (100.0%) | 197/197 (100.0%) |
+  | `modelrack4j-provider-anthropic` | 41/41 (100.0%) | 0/0 (n/a) | 158/158 (100.0%) |
+  | `modelrack4j-provider-gemini` | 41/41 (100.0%) | 0/0 (n/a) | 168/168 (100.0%) |
+  | `modelrack4j-provider-glm` | 43/43 (100.0%) | 4/4 (100.0%) | 171/171 (100.0%) |
+  | `modelrack4j-provider-ollama` | 32/32 (100.0%) | 0/0 (n/a) | 135/135 (100.0%) |
+  | `modelrack4j-provider-mistral` | 45/45 (100.0%) | 0/0 (n/a) | 171/171 (100.0%) |
+
+- **Free examples** (against freshly installed `0.6.0-SNAPSHOT` jars): `KeyRules`,
+  `DatabaseSource`, `CustomProperties`, `AtomicSnapshot` (0 torn pairs via `snapshot()`), and
+  `LocalDevelopment` (gracefully handles absent local Ollama server and demonstrates refusal
+  of `production.conf` alone without `OPENAI_API_KEY`) — all 5 exited 0.
+- `python3 build/check-docs.py`: checked 72 ADRs and 88 tracked markdown files, no problems
+  found.
+- No live API run. Nothing in this entry calls a paid provider.
+
+### P69 — Review after the refactorings
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p69-review-after-the-refactorings` ·
+**Raised by:** the owner, on 2026-12-23, asking for a general check of the code after P63–P68;
+then *"Correggi tutto"* on its findings
+
+One branch for the whole batch, as `docs/tasks/README.md` allows: every item came out of one
+review.
+
+#### What was found
+
+P64–P68 had introduced no wrong behaviour. Items 1 to 9 below were already in `0.5.0`;
+each was reproduced by running code before it was fixed.
+
+1. **A credential in `toString()`.** `FixedConfigSource` is a record, so its generated `toString()`
+   printed the whole text of the layer, and `registry.sources()` and `ReloadFailure` print their
+   layers. ADR-0047 had covered `LlmConfig` only. `0.1.0` to `0.5.0` are affected.
+2. **Hot reload ended in silence when the watched directory was renamed away and replaced.** The
+   registration follows the inode. The related limit, a `current` link that changes target, was
+   documented; this one was not. Both are closed by ADR-0073.
+3. **An interrupt flag ended the watcher thread with no log.** A listener calling
+   `Thread.currentThread().interrupt()` was enough, and `SnapshotLoader` restores the flag itself
+   when a handler throws `InterruptedException`.
+4. **A false `ERROR`, *"config watcher stopped"*, on a normal close** that met a directory being
+   registered: `ClosedWatchServiceException` was caught around `take()` and `poll()` only.
+5. **The `include` guard of a store missed `include"a.conf"`** and an include with a comment before
+   the name. The expression had been corrected once already, so it is gone: `IncludeDetector` asks
+   the parser. It also stops refusing an include inside a comment.
+6. **A staged file was always `.conf`**, so HOCON was validated and written into an `app.json` or an
+   `app.properties`, which the next reload could not read. Found while fixing item 5.
+7. **`DefaultCreate` refused a factory that wraps another one** when both are of the one-argument
+   kind. Its flag was per thread, and its `@implNote` said a second entry could only be the loop.
+8. **`build()` closed the caller's notifier on a `RuntimeException` only.** An `AssertionError` from
+   a handler left it open. So did a builder refused before any layer was read, such as
+   `watch(true)` together with `notifier(...)`. One `catch` around the whole method covers both.
+9. **An unknown key was hidden by a value of the wrong type**, and by a missing `memory.type`:
+   `memory { tpye = message-window }` said that `memory.type` was missing. `BlockReader` now
+   collects every failure, not only the missing values. `memory = 5` gets a message like the one of
+   `moderation`.
+10. **Smaller things.** An assertion inside a `finally` in `ConfigSourceTest`, added by P67.
+    `ModelrackException`'s Javadoc promised an exhaustive `switch` without saying Java 21, also P67.
+    `GlmProviderFactory` credited its 16-byte minimum to RFC 7518, which asks for 32: the number is
+    the Zhipu client's, whose `AuthorizationUtils` declares its algorithm with 128 bits.
+    `LlmConfig.buildMemory` dropped the cause. The reference did not name `BlockScope`'s methods or
+    `LlmConfig.fromBlock`.
+
+**ADR-0049 repeats the RFC 7518 sentence and stays as it is**, because an accepted ADR's body is
+frozen. The threshold it decides is right: 15 bytes are refused by the provider and 16 pass.
+
+#### The user documentation, checked against the code
+
+The owner then asked for an assessment of the documentation, and for its findings to be corrected on
+this branch. The README, the manual, the catalogue, `CONTRIBUTING.md` and the CHANGELOG were read end
+to end; every `hocon` block was loaded through the library, every complete Java snippet compiled, and
+the offline tutorial steps run. Those agreed with the pages. What did not was prose:
+
+- **Moderation on the `AiServices` streaming path does run.** The README and the reference said it
+  does not, on the strength of upstream issue #2779. A probe on `1.25.0`, with a streaming model and a
+  moderation model of its own and a method marked `@Moderate`: `moderate` is called once, the flagged
+  answer is ignored, and the reply completes; the blocking path throws `ModerationException`. So the
+  user's text is sent, which the old sentence denied. Upstream closed the issue as *not planned* on
+  2026-03-06. `milestones.md` (M2) keeps the old wording, as the record of that day.
+- **A rejected `store()` neither logs nor calls `onReloadFailure`.** The README's logging section and
+  the reference's reload guarantees said or implied that it does both. The Javadoc was right.
+- **The tutorial's Jackson line failed as written**: its record has no `@JsonProperty`, so
+  `prompt-id` is an `UnrecognizedPropertyException`.
+- **The notes on what `0.5.0` lacks were incomplete**, and this branch had made the README's one
+  false. The one that mattered said that `ConfigSource.of(...)` hides its text, which `0.5.0` prints.
+  **At the release of `0.6.0`, remove these notes**: the README's status box, the tutorial's box under
+  *Key rules*, and the reference's box at the top. The sentence about `0.5.0` beside
+  `LlmConfig.toString()` stays.
+- **The catalogue promised a live test "at every release"** for a provider module, and GLM's was not
+  run for `0.5.0` (P61). It now says "on the date shown".
+- Two wrong counts in the reference, and a sentence saying that five exception types were all the
+  library throws, on a page that names three JDK ones.
+
+Added: `SECURITY.md`; the reference's contents table now reaches *Key rules*, *Storing a layer back*
+and the other sections it left out; the factory methods of `ConfigSource` in one table; the watcher's
+two limits in the README and in *Troubleshooting*; links to the Javadoc on javadoc.io. Nine table
+cells of the reference held more than 60 words, and now none does. Notes meant for whoever maintains
+the code, and links to `P6` and `P58`, left the user pages.
+
+**Not done, and each its own item if the owner wants it:** a shorter README (about 7,500 words, of
+which 23% stand word for word in the reference, counted in runs of seven words or more), and a page
+on testing an application without calling a provider.
+
+**`SECURITY.md` relies on a repository setting**, *Private vulnerability reporting*, which the owner
+turned on on 2026-12-23. With it off, the link in that page leads nowhere. To read it:
+`gh api repos/maxtrezzi/modelrack4j/private-vulnerability-reporting`.
+
+#### Verified
+
+On 2026-12-23 (Temurin 25.0.3, Maven 3.9.16, AMD Ryzen 7 7840HS, Pop!_OS 24.04):
+
+- `mvn clean install`, ten modules: BUILD SUCCESS, **525 tests** (424 in core, 380 before), none
+  failed or skipped, no `javac` or Javadoc warning.
+- **The new tests against the old code** (`dev`'s sources, the new test classes): 32 failures and
+  errors, and every one is a new test. The test of item 4 cannot fail there, because the old watcher
+  registered at another moment; it was checked by moving the new `catch` back around the wait, and
+  it failed five times out of five.
+- **The four classes of tests that watch or write files, six more times**, three at once: all green.
+- **PIT on core**: 548 mutants, 537 killed or timed out, 10 survived, 1 not covered. Known from P68:
+  `reload:506`, two `BlockReader.record` calls, the uncovered cleanup in
+  `WritableFileConfigSource.stage`. New and equivalent: five values that `LlmConfig` returns after
+  refusing a block, which nobody reads because `rethrowFirstFailure` throws first. New and real: the
+  condition that decides when `DefaultCreate` clears its thread-local, now covered by
+  `ModelListenersTest.theGuardOutlivesANestedCall`; a second run on that class kills it. The last
+  one removes the `ThreadLocal.remove()` itself, which only leaves an empty queue on the thread.
+- **One directory check costs about 10 µs** (`toRealPath` and one read of attributes, three rounds
+  of 200,000, on ext4 on NVMe). One machine is not a benchmark.
+- The five free examples exit 0. `python3 build/check-docs.py`: no problems.
+- Not run: `-Pintegration` and the examples that call a paid API. Nothing here changes what is sent
+  to a provider. Windows and macOS were not tried either; ADR-0073 says what that leaves open.
+
+---
+
+### P70 — An advisory against `jjwt-impl`, with no fixed version
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p70-jjwt-advisory` · **Raised by:** the
+`known vulnerabilities` check, which failed on `dev` on 2026-12-23, on the push that merged P69
+
+#### What was found
+
+- **GHSA-j78m-9g88-c867 (CVE-2026-142242), High, 8.2**: `DefaultJwtParser` decompresses a token with no
+  limit. GitHub reviewed the advisory at 21:34 UTC. The check on P69's pull request had run a few
+  minutes before; the push to `dev`, at 21:48, met it. Nothing in P69 touches the dependency.
+- **Where it comes from**: `langchain4j-community-zhipu-ai`, so the GLM provider only. The client's POM
+  names `jjwt` `0.13.0` in each version that `0.1.0` to `0.5.0` used.
+- **Not reachable here.** Of the 80 classes in the client's jar, `AuthorizationUtils` alone names
+  JJWT; it calls `Jwts.builder()` to sign a token and names no parser. Nothing under this
+  repository's `src/main` uses the library.
+- **There is nothing to move to.** `0.13.0` is the latest `jjwt-impl` on Central and every earlier
+  version is affected; `1.25.0-beta35` is the latest Zhipu client. The fix is proposed in
+  [jwtk/jjwt#1093](https://github.com/jwtk/jjwt/pull/1093), open since 2026-12-15 and not merged.
+  Excluding the jar is not an option: the client signs with it.
+
+#### What was done
+
+ADR-0064 point 4 and ADR-0068 already decide both halves, so there is no new ADR:
+
+- `osv-scanner.toml`, the first entry this project has needed, with a reason and
+  `ignoreUntil = 2027-01-31`.
+- A notice under *Security* in the CHANGELOG: who is exposed, the releases that bring the library, and
+  a way to be safe without a fixed version. ADR-0068 asks that the GitHub release of `0.6.0` carry it too.
+
+**When a fixed version is published**, manage `jjwt-impl` in the parent POM as ADR-0065 did for
+Jackson, delete the entry, and say so in the CHANGELOG.
+
+**The weekly run on `main` will fail until `0.6.0`**, because `main` has no such file. ADR-0064
+expects that, and `main` is not to be touched for it.
+
+#### Verified
+
+On 2026-12-23:
+
+- `build/osv-scan.sh`, with the versions the workflow pins: exit 0, 36 packages scanned, one finding
+  filtered with its reason. With the same entry dated 2026-12-01 the scanner exits 1, so the expiry
+  works.
+- The parser setting in the CHANGELOG, on `0.13.0`: a token of 6,623 characters holding 5,000,000 is
+  read by a default parser and refused after `zip().clear()`; an uncompressed one is read by both.
+
+---
+
+### P71 — 0.6.0: the pre-release check and the release
+
+**Status:** In progress — checked and versioned; not published · **Branch:** `release/0.6.0` · no ADR ·
+**Raised by:** the owner on 2026-12-23
+
+`0.6.0` carries P63 to P70. It is a minor and not `0.5.1` because it adds API (key rules, `find`,
+`LlmConfig.builder()`) and breaks some: the CHANGELOG marks three changes as breaking.
+
+#### What the check changed
+
+- **The CHANGELOG did not say that `LlmBundle`'s seventh component breaks record patterns.** The old
+  constructor is kept, so the entry read as compatible. A six-part pattern on `LlmBundle`, possible in
+  an application on Java 21 or later, compiles against `0.5.0` and not against this version: *"incorrect
+  number of nested patterns"*. The entry now says so, with the migration.
+- **The note on the JJWT advisory listed the releases up to `0.5.0`.** `0.6.0` brings `jjwt-impl`
+  `0.13.0` too, so it now names itself.
+
+#### Verified
+
+On 2026-12-23, Temurin 25.0.3, Maven 3.9.16:
+
+- `mvn -Prelease -Dgpg.skip=true clean verify` at `0.6.0`: BUILD SUCCESS in the ten projects, **525
+  tests**, no Javadoc or compiler warning. Every module but the BOM has its jar, sources and Javadoc,
+  every entry dated `2026-12-23 00:00`, `NOTICE` in each jar, and the `META-INF/services` entry in the
+  six providers. `verify` and not `install`, so that no unsigned `0.6.0` enters `~/.m2`.
+- **The public API of core**, `javap -public` over the published `0.5.0` jar and this build: apart from
+  additions, only `onReload` and `onReloadFailure` (now returning `ListenerRegistration`) and the
+  superclass of the four exceptions changed. A class compiled against `0.5.0` that calls `onReload`
+  fails with `NoSuchMethodError`, as the CHANGELOG says.
+- **The six provider jars of `0.5.0`, from Central, work with this core**: loaded by `ServiceLoader`,
+  they build one block each, with moderation on for OpenAI.
+- `run-atomic.sh`, `run-database.sh`, `run-properties.sh` and `run-rules.sh`: exit 0.
+- `build/osv-scan.sh`: exit 0, 36 packages, the recorded JJWT finding filtered.
+  `python3 build/check-docs.py`: no problems.
+- LangChain4j `1.25.0` and `1.25.0-beta35` are still the latest. Typesafe Config `1.4.10` came out on
+  2026-11-06 and is not taken here: it changes the parser (it refuses text after an array or an
+  object), so it needs an item of its own.
+
+**Not run: `-Pintegration`.** It passed on 2026-12-20 for five of the six providers, GLM's account
+having no tokens (P61). Since then no provider's `src/main`, no model name and no LangChain4j version
+has changed.
+
+#### Still to do
+
+1. Merge `release/0.6.0` into `dev`.
+2. `release/0.6.0-main` from `dev` with `git merge -s ours origin/main`, and its pull request to `main`,
+   squashed (ADR-0067).
+3. From `main`: the dry run, `build/check-release-bundle.sh`, then `mvn -Prelease clean deploy` with the
+   second signing key and without `-B`. The owner presses Publish.
+4. Check Maven Central, then the tag `v0.6.0` and the GitHub release, which carries the JJWT note
+   (ADR-0068).
+5. The six dependency snippets, the README's status line, the reference's current release and
+   `AGENTS.md`'s Project state move to `0.6.0`; the three "ahead of the release" boxes go away (P69).
+6. `dev` returns to a snapshot.
+
+If the publish does not happen on 2026-12-23, the date moves first, in the CHANGELOG heading and in
+`project.build.outputTimestamp`: after the publish neither the jars nor their dates can change.

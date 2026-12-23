@@ -15,6 +15,7 @@
  */
 package io.github.maxtrezzi.modelrack4j;
 
+import com.typesafe.config.ConfigSyntax;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -23,9 +24,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,7 +39,8 @@ import org.slf4j.LoggerFactory;
  *     (ADR-0013). And the staged file has to sit beside the real one so that an
  *     {@code include "sibling.conf"} inside it resolves against the same directory when
  *     the new text is validated, which is what lets validation see what the committed
- *     file will actually mean.
+ *     file will actually mean. Its extension is the layer's for the same reason: Typesafe
+ *     Config chooses the syntax from it.
  */
 record WritableFileConfigSource(Path file) implements WritableConfigSource, FileBacked {
 
@@ -46,23 +48,6 @@ record WritableFileConfigSource(Path file) implements WritableConfigSource, File
 
     /** Prefix for the staged file, so an interrupted write is recognisable in a directory. */
     private static final String STAGE_PREFIX = ".modelrack4j-staged-";
-
-    /**
-     * An {@code include} directive, wherever HOCON allows one: at the start of a line, and
-     * also after an opening brace or a comma on the same line, as in
-     * {@code llm { include "a.conf" }}. Deliberately lexical:
-     * {@link #requireIncludeCanBeValidated(String)} refuses the whole combination rather than
-     * working out whether this particular include would find the same file both ways.
-     *
-     * @implNote The word must be followed by what an include names — a quoted file, or
-     *     {@code required(}, {@code file(}, {@code url(}, {@code classpath(} — so that a
-     *     value which merely contains the word, such as {@code description = "we include
-     *     it"}, is not taken for one. Matching only at the start of a line missed the forms
-     *     above, and a text that used them was then validated against a different sibling
-     *     than the one it is read with.
-     */
-    private static final Pattern INCLUDE = Pattern.compile("(?<![\\w-])include\\s+"
-            + "(?:required\\s*\\(\\s*)?(?:\"|file\\s*\\(|url\\s*\\(|classpath\\s*\\()");
 
     /**
      * A file written beside its destination and waiting to be moved onto it.
@@ -130,7 +115,8 @@ record WritableFileConfigSource(Path file) implements WritableConfigSource, File
         }
         Path staged = null;
         try {
-            staged = Files.createTempFile(directory, STAGE_PREFIX, ".conf");
+            staged = Files.createTempFile(directory, STAGE_PREFIX,
+                    "." + syntax().name().toLowerCase(Locale.ROOT));
             Files.writeString(staged, text, StandardCharsets.UTF_8);
             copyPermissions(destination, staged);
             StagedFile prepared = new StagedFile(staged, destination);
@@ -179,14 +165,15 @@ record WritableFileConfigSource(Path file) implements WritableConfigSource, File
      *     other would approve a configuration nobody ever gets, so this combination is
      *     refused. It reaches further than a symbolic link on the file itself — a link
      *     anywhere in the path has the same effect, which is why the two parent directories
-     *     are compared rather than the file being tested.
+     *     are compared rather than the file being tested. Every form of include is refused,
+     *     without working out whether this one would find the same file both ways.
      */
     void requireIncludeCanBeValidated(String text) {
-        if (!INCLUDE.matcher(text).find()) {
+        if (!IncludeDetector.containsInclude(text, syntax())) {
             return;
         }
         Path staging = destination().getParent();
-        Path readThrough = file.toAbsolutePath().normalize().getParent();
+        Path readThrough = file.getParent();
         if (staging == null || staging.equals(readThrough)) {
             return;
         }
@@ -197,6 +184,22 @@ record WritableFileConfigSource(Path file) implements WritableConfigSource, File
                 + " read in " + readThrough + ", which are not the same directory. Store this"
                 + " layer without an include, or point it at the real file rather than at the"
                 + " link.");
+    }
+
+    /**
+     * The syntax this layer is read with, chosen from its extension as Typesafe Config does.
+     *
+     * @implNote From the configured path and not from {@link #destination()}: the layer is
+     *     parsed through the configured path, and a symbolic link can lead to a file with
+     *     another extension. A staged file always named {@code .conf} let a store validate HOCON
+     *     and put it in an {@code app.json}, which the next reload could not parse.
+     */
+    private ConfigSyntax syntax() {
+        String name = file.toString();
+        if (name.endsWith(".json")) {
+            return ConfigSyntax.JSON;
+        }
+        return name.endsWith(".properties") ? ConfigSyntax.PROPERTIES : ConfigSyntax.CONF;
     }
 
     /**
@@ -271,7 +274,7 @@ record WritableFileConfigSource(Path file) implements WritableConfigSource, File
      *     move never touched.
      */
     private String describeReplacedFile(Path destination) {
-        return destination.equals(file.toAbsolutePath().normalize())
+        return destination.equals(file)
                 ? file.toString()
                 : file + " (resolved to " + destination + ", which is the file a write"
                         + " replaces)";

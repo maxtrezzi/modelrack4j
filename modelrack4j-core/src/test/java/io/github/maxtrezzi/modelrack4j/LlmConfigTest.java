@@ -25,6 +25,7 @@ import java.lang.reflect.RecordComponent;
 import java.time.Duration;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -51,20 +52,67 @@ class LlmConfigTest {
     }
 
     @Test
-    @DisplayName("a null required value is rejected rather than reaching a model builder")
+    @DisplayName("a null required string value is rejected as a config error naming the key")
     void nullRequiredValuesAreRejected() {
-        assertThatThrownBy(() -> config().withModelName(null).build())
-                .isInstanceOf(ConfigValidationException.class)
-                .hasMessageContaining("model-name");
+        assertAll(
+                () -> assertThatThrownBy(() -> config().withProvider(null).build())
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining("provider"),
+                () -> assertThatThrownBy(() -> config().withModelName(null).build())
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining("model-name"));
+    }
+
+    @Test
+    @DisplayName("null non-text components or Optional wrappers throw NullPointerException")
+    void nullComponentsThrowNullPointerException() {
+        assertAll(
+                () -> assertThatThrownBy(() -> config().withName(null).build())
+                        .isInstanceOf(NullPointerException.class),
+                () -> assertThatThrownBy(() -> new LlmConfig("SL", null, "fake-local",
+                        Optional.empty(), Optional.empty(), "m", Optional.empty(),
+                        Duration.ofSeconds(60), false, false, false, Optional.empty(), false, "{}"))
+                        .isInstanceOf(NullPointerException.class),
+                () -> assertThatThrownBy(() -> new LlmConfig("SL", Optional.empty(), "fake-local",
+                        null, Optional.empty(), "m", Optional.empty(),
+                        Duration.ofSeconds(60), false, false, false, Optional.empty(), false, "{}"))
+                        .isInstanceOf(NullPointerException.class),
+                () -> assertThatThrownBy(() -> new LlmConfig("SL", Optional.empty(), "fake-local",
+                        Optional.empty(), null, "m", Optional.empty(),
+                        Duration.ofSeconds(60), false, false, false, Optional.empty(), false, "{}"))
+                        .isInstanceOf(NullPointerException.class),
+                () -> assertThatThrownBy(() -> new LlmConfig("SL", Optional.empty(), "fake-local",
+                        Optional.empty(), Optional.empty(), "m", null,
+                        Duration.ofSeconds(60), false, false, false, Optional.empty(), false, "{}"))
+                        .isInstanceOf(NullPointerException.class),
+                () -> assertThatThrownBy(() -> config().withTimeout(null).build())
+                        .isInstanceOf(NullPointerException.class),
+                () -> assertThatThrownBy(() -> new LlmConfig("SL", Optional.empty(), "fake-local",
+                        Optional.empty(), Optional.empty(), "m", Optional.empty(),
+                        Duration.ofSeconds(60), false, false, false, null, false, "{}"))
+                        .isInstanceOf(NullPointerException.class),
+                () -> assertThatThrownBy(() -> new LlmConfig("SL", Optional.empty(), "fake-local",
+                        Optional.empty(), Optional.empty(), "m", Optional.empty(),
+                        Duration.ofSeconds(60), false, false, false, Optional.empty(), false, null))
+                        .isInstanceOf(NullPointerException.class));
     }
 
     @ParameterizedTest
-    @ValueSource(doubles = {-0.1, 2.1})
+    @ValueSource(doubles = {-0.1, 2.1, Double.NaN, Double.POSITIVE_INFINITY,
+            Double.NEGATIVE_INFINITY})
     @DisplayName("a temperature no provider accepts is rejected")
     void temperatureOutOfRangeIsRejected(double temperature) {
         assertThatThrownBy(() -> config().withTemperature(temperature).build())
                 .isInstanceOf(ConfigValidationException.class)
                 .hasMessageContaining("temperature");
+    }
+
+    @Test
+    @DisplayName("a file that says temperature = NaN is rejected: HOCON reads the text as a number")
+    void temperatureNaNInAFileIsRejected() {
+        assertThatThrownBy(() -> LlmConfig.fromBlock("SL", block("temperature = NaN")))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageContaining("temperature must be between 0.0 and 2.0, was NaN");
     }
 
     @ParameterizedTest
@@ -81,6 +129,142 @@ class LlmConfigTest {
         assertThatThrownBy(() -> config().withTimeout(Duration.ZERO).build())
                 .isInstanceOf(ConfigValidationException.class)
                 .hasMessageContaining("timeout");
+    }
+
+    @Test
+    @DisplayName("moderation must be a block when set, and empty or null disables it")
+    void moderationBlockRulesAreChecked() {
+        assertAll(
+                () -> assertThatThrownBy(() -> LlmConfig.fromBlock("SL", block("moderation = true")))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining("llm.SL.moderation must be a block, but is of type BOOLEAN (")
+                        .hasMessageNotContaining("does not know"),
+                () -> assertThatThrownBy(() -> LlmConfig.fromBlock("SL", block("moderation = \"yes\"")))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining("llm.SL.moderation must be a block, but is of type STRING ("),
+                () -> assertThat(LlmConfig.fromBlock("SL", block("moderation = {}"))
+                        .moderationEnabled()).isFalse(),
+                () -> assertThat(LlmConfig.fromBlock("SL", block("moderation = null"))
+                        .moderationEnabled()).isFalse(),
+                () -> assertThat(LlmConfig.fromBlock("SL", block("moderation { enabled = true }"))
+                        .moderationEnabled()).isTrue(),
+                () -> assertThat(LlmConfig.fromBlock("SL", block("moderation { enabled = false }"))
+                        .moderationEnabled()).isFalse(),
+                () -> assertThatThrownBy(() -> LlmConfig.fromBlock("SL",
+                        block("moderation { typo = true }")))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining("does not know")
+                        .hasMessageContaining("moderation.typo"));
+    }
+
+    @Test
+    @DisplayName("an empty memory block without memory.type is rejected")
+    void emptyMemoryBlockRequiresType() {
+        assertThatThrownBy(() -> LlmConfig.fromBlock("SL", block("memory {}")))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessage("llm.SL.memory is present but memory.type is missing."
+                        + " Supported values are message-window and token-window");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "memory { tpye = message-window, max-messages = 20 }",
+            "memory { tpye = token-window, max-tokens = 20, allow-remote-token-counting = true }",
+            "memory { type = message-windw, tpye = x, max-messages = 20, max-tokens = 20 }",
+            "memory { type = message-window, tpye = x, max-messages = many }",
+            "memory { type = message-window, tpye = x, max-tokens = 20 }"
+    })
+    @DisplayName("a misspelled key inside memory is named, whatever else is wrong with memory")
+    void misspelledMemoryKeyIsNamedFirst(String memory) {
+        assertThatThrownBy(() -> LlmConfig.fromBlock("SL", block(memory)))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageStartingWith("llm.SL has a key this library does not know:")
+                .hasMessageContaining("\n  memory.tpye (");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "timeout = soon",
+            "streaming = perhaps",
+            "temperature = warm",
+            "memory = 5",
+            "memory { type = sliding-window }",
+            "moderation = true",
+            "moderation { enabled = perhaps }",
+            "custom-properties = 5"
+    })
+    @DisplayName("a value of the wrong type does not hide a misspelled key beside it")
+    void aWrongTypeDoesNotHideAMisspelledKey(String wrong) {
+        // Each of these stopped the parse where it stood, so the misspelling was reported only
+        // after the other mistake had been corrected.
+        assertThatThrownBy(() -> LlmConfig.fromBlock("SL", block(wrong + "\ntemprature = 0.2")))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageStartingWith("llm.SL has a key this library does not know:")
+                .hasMessageContaining("\n  temprature (");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            timeout = soon                                      | 'timeout'
+            streaming = perhaps                                 | streaming has type STRING
+            temperature = warm                                  | temperature has type STRING
+            memory = 5                                          | llm.SL.memory must be a block, but is of type NUMBER (
+            memory { type = message-window, max-messages = x }  | memory.max-messages has type STRING
+            memory { type = {} }                                | memory.type has type OBJECT
+            """)
+    @DisplayName("a value of the wrong type is reported on its own, with its full path")
+    void aWrongTypeIsReportedWithItsPath(String wrong, String expected) {
+        assertThatThrownBy(() -> LlmConfig.fromBlock("SL", block(wrong)))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageContaining(expected);
+    }
+
+    @Test
+    @DisplayName("a memory range failure keeps the failure it came from as its cause")
+    void memoryRangeFailureKeepsItsCause() {
+        assertThatThrownBy(() -> LlmConfig.fromBlock("SL",
+                block("memory { type = message-window, max-messages = 0 }")))
+                .hasCauseInstanceOf(ConfigValidationException.class)
+                .cause()
+                .hasMessage("memory.max-messages must be greater than 0, was 0");
+    }
+
+    @Test
+    @DisplayName("memory range failures from a block name llm.<name>, and unknown keys win first")
+    void memoryRangeFailuresNameBlockAndFollowUnknownKeyChecks() {
+        assertAll(
+                () -> assertThatThrownBy(() -> LlmConfig.fromBlock("SL",
+                        block("memory { type = message-window, max-messages = 0 }")))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining(
+                                "llm.SL.memory.max-messages must be greater than 0, was 0 ("),
+                () -> assertThatThrownBy(() -> LlmConfig.fromBlock("SL",
+                        block("memory { type = token-window, max-tokens = 0 }")))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining(
+                                "llm.SL.memory.max-tokens must be greater than 0, was 0 ("),
+                () -> assertThatThrownBy(() -> LlmConfig.fromBlock("SL",
+                        block("memory { type = message-window, max-messages = 0, typo = 1 }")))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining("memory.typo")
+                        .hasMessageNotContaining("greater than 0"),
+                () -> assertThatThrownBy(() -> LlmConfig.parseMemory("SL",
+                        ConfigFactory.parseString(
+                                "memory { type = message-window, max-messages = 0 }")))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining(
+                                "llm.SL.memory.max-messages must be greater than 0, was 0 ("),
+                () -> assertThatThrownBy(() -> LlmConfig.parseMemory("SL",
+                        ConfigFactory.parseString(
+                                "memory { type = message-window, max-messages = 0, typo = 1 }")))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining("memory.typo")
+                        .hasMessageNotContaining("greater than 0"),
+                () -> assertThatThrownBy(() -> LlmConfig.parseMemory("SL",
+                        ConfigFactory.parseString("memory { type = token-window }")))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining(
+                                "No configuration setting found for key 'memory.max-tokens'"));
     }
 
     @ParameterizedTest
@@ -321,6 +505,177 @@ class LlmConfigTest {
     void variantsReportTheirTypeName() {
         assertThat(new MemoryConfig.MessageWindow(1).typeName()).isEqualTo("message-window");
         assertThat(new MemoryConfig.TokenWindow(1, false).typeName()).isEqualTo("token-window");
+    }
+
+    @Nested
+    @DisplayName("LlmConfig.builder() and toBuilder()")
+    class BuilderApi {
+
+        @Test
+        @DisplayName("builder defaults match modelrack4j-reference.conf")
+        void defaultsMatchReferenceConf() {
+            LlmConfig fromBuilder = LlmConfig.builder()
+                    .name("SL")
+                    .provider("fake-local")
+                    .modelName("m")
+                    .build();
+
+            try (LlmRegistry<Void> registry = LlmRegistry.builder()
+                    .sources(ConfigSource.of("ref",
+                            "llm { SL { provider = fake-local, model-name = \"m\" } }"))
+                    .build()) {
+                LlmConfig fromHocon = registry.get("SL").config();
+                assertThat(fromBuilder).isEqualTo(fromHocon);
+            }
+
+            assertThat(fromBuilder.description()).isEmpty();
+            assertThat(fromBuilder.apiKey()).isEmpty();
+            assertThat(fromBuilder.baseUrl()).isEmpty();
+            assertThat(fromBuilder.temperature()).isEmpty();
+            assertThat(fromBuilder.timeout()).isEqualTo(Duration.ofSeconds(60));
+            assertThat(fromBuilder.logRequests()).isFalse();
+            assertThat(fromBuilder.logResponses()).isFalse();
+            assertThat(fromBuilder.streaming()).isFalse();
+            assertThat(fromBuilder.memory()).isEmpty();
+            assertThat(fromBuilder.moderationEnabled()).isFalse();
+            assertThat(fromBuilder.customPropertiesText()).isEqualTo("{}");
+        }
+
+        @Test
+        @DisplayName("setting all 14 fields matches the canonical record constructor")
+        void settingAllFieldsMatchesConstructor() {
+            MemoryConfig memory = new MemoryConfig.TokenWindow(4096, true);
+            LlmConfig built = LlmConfig.builder()
+                    .name("SH")
+                    .description("heavy model")
+                    .provider("fake-local")
+                    .apiKey("sk-secret")
+                    .baseUrl("https://api.example/v1")
+                    .modelName("model-xl")
+                    .temperature(0.7)
+                    .timeout(Duration.ofSeconds(90))
+                    .logRequests(true)
+                    .logResponses(true)
+                    .streaming(true)
+                    .memory(memory)
+                    .moderationEnabled(true)
+                    .customPropertiesText("{\"tier\":\"gold\"}")
+                    .build();
+
+            LlmConfig canonical = new LlmConfig(
+                    "SH",
+                    Optional.of("heavy model"),
+                    "fake-local",
+                    Optional.of("sk-secret"),
+                    Optional.of("https://api.example/v1"),
+                    "model-xl",
+                    Optional.of(0.7),
+                    Duration.ofSeconds(90),
+                    true,
+                    true,
+                    true,
+                    Optional.of(memory),
+                    true,
+                    "{\"tier\":\"gold\"}");
+
+            assertThat(built).isEqualTo(canonical);
+            assertThat(built.toBuilder().build()).isEqualTo(built);
+        }
+
+        @Test
+        @DisplayName("toBuilder() modifies fields and clears optional fields with null without altering the original")
+        void toBuilderModifiesAndClearsOptionals() {
+            LlmConfig full = LlmConfig.builder()
+                    .name("SL")
+                    .description("note")
+                    .provider("fake-local")
+                    .apiKey("sk-1")
+                    .baseUrl("http://127.0.0.1:8080")
+                    .modelName("m1")
+                    .temperature(0.4)
+                    .timeout(Duration.ofSeconds(30))
+                    .logRequests(true)
+                    .logResponses(true)
+                    .streaming(true)
+                    .memory(new MemoryConfig.MessageWindow(10))
+                    .moderationEnabled(true)
+                    .customPropertiesText("{\"k\":1}")
+                    .build();
+
+            LlmConfig cleared = full.toBuilder()
+                    .description(null)
+                    .apiKey(null)
+                    .baseUrl(null)
+                    .temperature(null)
+                    .memory(null)
+                    .logRequests(false)
+                    .logResponses(false)
+                    .streaming(false)
+                    .moderationEnabled(false)
+                    .customPropertiesText("{}")
+                    .timeout(Duration.ofSeconds(60))
+                    .build();
+
+            assertThat(cleared).isEqualTo(LlmConfig.builder()
+                    .name("SL")
+                    .provider("fake-local")
+                    .modelName("m1")
+                    .build());
+            // Original is immutable and untouched.
+            assertThat(full.description()).contains("note");
+            assertThat(full.apiKey()).contains("sk-1");
+            assertThat(full.baseUrl()).contains("http://127.0.0.1:8080");
+            assertThat(full.temperature()).contains(0.4);
+            assertThat(full.memory()).isPresent();
+        }
+
+        @Test
+        @DisplayName("build() enforces the exact same validation invariants as the canonical constructor")
+        void buildDelegatesValidationToRecordConstructor() {
+            LlmConfig valid = LlmConfig.builder()
+                    .name("SL")
+                    .provider("fake-local")
+                    .modelName("m")
+                    .build();
+
+            assertAll(
+                    () -> assertThatThrownBy(() -> LlmConfig.builder()
+                            .provider("fake-local").modelName("m").build())
+                            .isInstanceOf(NullPointerException.class),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().name(" ").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining(".name is required"),
+                    () -> assertThatThrownBy(() -> LlmConfig.builder()
+                            .name("SL").modelName("m").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("provider"),
+                    () -> assertThatThrownBy(() -> LlmConfig.builder()
+                            .name("SL").provider("fake-local").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("model-name"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().description(" ").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("description"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().apiKey(" ").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("api-key"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().baseUrl(" ").build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("base-url"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().temperature(Double.NaN).build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("temperature"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().temperature(2.5).build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("temperature"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().timeout(Duration.ZERO).build())
+                            .isInstanceOf(ConfigValidationException.class)
+                            .hasMessageContaining("timeout"),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().timeout(null).build())
+                            .isInstanceOf(NullPointerException.class),
+                    () -> assertThatThrownBy(() -> valid.toBuilder().customPropertiesText(null).build())
+                            .isInstanceOf(NullPointerException.class));
+        }
     }
 
     private static Fixture config() {

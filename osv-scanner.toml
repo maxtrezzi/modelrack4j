@@ -1,0 +1,14 @@
+# Findings of the "known vulnerabilities" check that do not apply to this project (ADR-0064).
+# Each one has a reason and an expiry date. After that date the check fails again, so the
+# finding is read again. Prefer moving the dependency: an entry here is for when no fixed
+# version exists.
+
+# io.jsonwebtoken:jjwt-impl, which the GLM provider brings through
+# langchain4j-community-zhipu-ai. Every version up to 0.13.0, the latest, is affected; the fix is
+# proposed in https://github.com/jwtk/jjwt/pull/1093.
+# When a fixed version is on Maven Central: manage it in the parent POM's dependencyManagement,
+# as ADR-0065 did for Jackson, and delete this entry.
+[[IgnoredVulns]]
+id = "GHSA-j78m-9g88-c867"
+ignoreUntil = 2027-01-31
+reason = "The flaw is in reading a compressed encrypted token (JWE). The GLM client only signs its own tokens and never parses one, and no other code here uses the library. No fixed version exists."

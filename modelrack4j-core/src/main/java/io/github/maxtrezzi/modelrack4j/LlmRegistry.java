@@ -28,6 +28,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -41,8 +42,8 @@ import org.slf4j.LoggerFactory;
  *
  * <pre>{@code
  * var registry = LlmRegistry.builder()
- *         .configFiles(List.of(defaults, product, customer))   // lowest -> highest
- *         .watch(true)                                         // reload on edit
+ *         .configFiles(defaults, product, customer)   // lowest -> highest
+ *         .watch(true)                                // reload on edit
  *         .build();
  *
  * ChatModel model = registry.get("SL").chatModel();
@@ -77,8 +78,8 @@ import org.slf4j.LoggerFactory;
  * {@link #snapshot()} and look all of them up in it.
  *
  * <p>Unchanged blocks are not rebuilt: the diff is record equality on the parsed
- * configuration, and a name whose block did not change keeps the very bundle instance it
- * had.
+ * configuration and on the effects of the key rules ({@link LlmBundle#policyEffects()}), and
+ * a name whose block did not change keeps the very bundle instance it had.
  *
  * <h2>Writing a layer back</h2>
  *
@@ -90,12 +91,13 @@ import org.slf4j.LoggerFactory;
  * one writer needs. A store raises no reload event: its caller already knows what changed,
  * and gets it as a return value.
  *
- * @implNote {@link #get(String)} and {@link #names()} are safe to call from any thread at
- *     any time, including during a reload, and never wait for one. Reloads themselves are
- *     serialised, so listeners still run one reload at a time; they run on whichever thread
- *     caused that reload — a notifier's, or the caller's of {@link #reload()} — and a
- *     listener that blocks delays the next reload. A store takes the same lock and holds it
- *     across the layer's own write, so a slow store delays the next reload too.
+ * @implNote {@link #get(String)}, {@link #find(String)}, {@link #contains(String)} and
+ *     {@link #names()} are safe to call from any thread at any time, including during a reload,
+ *     and never wait for one. Reloads themselves are serialised, so listeners still run one
+ *     reload at a time; they run on whichever thread caused that reload — a notifier's, or the
+ *     caller's of {@link #reload()} — and a listener that blocks delays the next reload. A
+ *     store takes the same lock and holds it across the layer's own write, so a slow store
+ *     delays the next reload too.
  *
  * @param <T> what a registered {@link CustomPropertiesHandler} turns each block's
  *     {@code custom-properties} into, or {@link Void} when none was registered
@@ -128,8 +130,9 @@ public final class LlmRegistry<T> implements AutoCloseable {
      * or {@code synchronized} on this registry — would let unrelated code block a reload.
      */
     private final Object reloadLock = new Object();
-    private final List<Consumer<ReloadChange>> reloadListeners = new CopyOnWriteArrayList<>();
-    private final List<Consumer<ReloadFailure>> failureListeners =
+    private final List<Registration<ReloadChange>> reloadListeners =
+            new CopyOnWriteArrayList<>();
+    private final List<Registration<ReloadFailure>> failureListeners =
             new CopyOnWriteArrayList<>();
 
     /**
@@ -138,6 +141,16 @@ public final class LlmRegistry<T> implements AutoCloseable {
      * racing to publish.
      */
     private volatile Map<String, LlmBundle<T>> bundles;
+
+    /**
+     * The last load that was accepted, which the next one is compared with. Guarded by
+     * {@link #reloadLock}.
+     *
+     * @implNote Not the same as {@link #bundles}: a load that changes no bundle publishes
+     *     nothing, but may still have found a value that a key rule overrides, and the next
+     *     load must not report that one again (ADR-0070).
+     */
+    private SnapshotLoader.Loaded<T> lastLoad;
 
     /**
      * Empty when nothing notifies this registry, and again once closed.
@@ -152,12 +165,13 @@ public final class LlmRegistry<T> implements AutoCloseable {
     private final AtomicReference<ChangeNotifier> notifier = new AtomicReference<>();
 
     private LlmRegistry(List<Layer> layers, SnapshotLoader<T> loader,
-            Map<String, LlmBundle<T>> bundles) {
+            SnapshotLoader.Loaded<T> loaded) {
         this.layers = layers;
         this.sources = Layer.sourcesOf(layers);
         this.writableSources = writableAmong(this.sources);
         this.loader = loader;
-        this.bundles = bundles;
+        this.lastLoad = loaded;
+        this.bundles = loaded.bundles();
     }
 
     /**
@@ -184,6 +198,44 @@ public final class LlmRegistry<T> implements AutoCloseable {
      */
     public LlmBundle<T> get(String name) {
         return snapshot().get(name);
+    }
+
+    /**
+     * Returns the current bundle for a name, or empty if no bundle is bound to it.
+     *
+     * <p>Use this instead of {@link #get(String)} when absence is an expected case and you want
+     * to handle it without catching {@link UnknownConfigurationException}. Unlike checking
+     * {@link #contains(String)} and then calling {@link #get(String)}, this reads the live
+     * snapshot once, so a reload cannot remove the name between the check and the lookup.
+     *
+     * <p>As with {@link #get(String)}, two consecutive calls may observe different generations
+     * if a reload lands between them. Where several models have to agree, take a
+     * {@link #snapshot()} and call {@link LlmSnapshot#find(String)} on it.
+     *
+     * @param name the configuration name, as written in the config file
+     * @return the current bundle bound to that name, or empty when absent
+     * @throws NullPointerException if {@code name} is null
+     */
+    public Optional<LlmBundle<T>> find(String name) {
+        Objects.requireNonNull(name, "name");
+        return Optional.ofNullable(bundles.get(name));
+    }
+
+    /**
+     * Returns whether a bundle is bound to the name right now.
+     *
+     * <p>This reads the live configuration once. Do not guard a call to {@link #get(String)}
+     * with this method: a reload can remove the name between the two calls. Use
+     * {@link #find(String)} for a single atomic check-and-fetch, or {@link #snapshot()} when
+     * several lookups must see the same generation.
+     *
+     * @param name the configuration name
+     * @return {@code true} if the current generation has a bundle for that name
+     * @throws NullPointerException if {@code name} is null
+     */
+    public boolean contains(String name) {
+        Objects.requireNonNull(name, "name");
+        return bundles.containsKey(name);
     }
 
     /**
@@ -215,9 +267,10 @@ public final class LlmRegistry<T> implements AutoCloseable {
     /**
      * Returns the configuration layers this registry was built from, lowest precedence first.
      *
-     * <p>The list is exactly what {@link Builder#sources(List)} or
-     * {@link Builder#configFiles(List)} was given, in the same order, and it never changes: a
-     * reload re-reads the same layers rather than replacing them.
+     * <p>The list is exactly what {@link Builder#sources(List)},
+     * {@link Builder#sources(ConfigSource...)}, {@link Builder#configFiles(List)} or
+     * {@link Builder#configFiles(Path...)} was given, in the same order, and it never changes:
+     * a reload re-reads the same layers rather than replacing them.
      *
      * <p>To find the layer you may write, use {@link #writableSources()} rather than filtering
      * this list yourself.
@@ -309,14 +362,23 @@ public final class LlmRegistry<T> implements AutoCloseable {
      * your own that waits without a timeout never returns at all. Close the registry from
      * the code that owns it.
      *
+     * <p>Closing the returned {@link ListenerRegistration} <em>is</em> safe from inside a
+     * listener and from any other thread, and removes only that registration (ADR-0072). If the
+     * listener should remain registered for the lifetime of the registry, ignore the return
+     * value.
+     *
      * <p>An exception thrown by a listener is logged and does not affect the reload, the
      * other listeners, or later reloads.
      *
      * @param listener called with what the reload changed
+     * @return a handle whose {@link ListenerRegistration#close()} unregisters this listener
      * @throws NullPointerException if the listener is null
      */
-    public void onReload(Consumer<ReloadChange> listener) {
-        reloadListeners.add(Objects.requireNonNull(listener, "listener"));
+    public ListenerRegistration onReload(Consumer<ReloadChange> listener) {
+        Registration<ReloadChange> registration = new Registration<>(
+                reloadListeners, Objects.requireNonNull(listener, "listener"));
+        reloadListeners.add(registration);
+        return registration;
     }
 
     /**
@@ -333,15 +395,23 @@ public final class LlmRegistry<T> implements AutoCloseable {
      * well. An exception thrown by a listener is logged and affects neither the other
      * listeners nor later reloads.
      *
+     * <p>Closing the returned {@link ListenerRegistration} is safe from inside a listener and
+     * from any other thread, and removes only that registration (ADR-0072). If the listener
+     * should remain registered for the lifetime of the registry, ignore the return value.
+     *
      * <p><strong>A rejected {@link #store(WritableConfigSource, String)} does not come
      * here.</strong> A store has a caller, and that caller gets the exception; nothing was
      * published and nothing was stored, so there is no state for a listener to react to.
      *
      * @param listener called with the rejected reload's cause
+     * @return a handle whose {@link ListenerRegistration#close()} unregisters this listener
      * @throws NullPointerException if the listener is null
      */
-    public void onReloadFailure(Consumer<ReloadFailure> listener) {
-        failureListeners.add(Objects.requireNonNull(listener, "listener"));
+    public ListenerRegistration onReloadFailure(Consumer<ReloadFailure> listener) {
+        Registration<ReloadFailure> registration = new Registration<>(
+                failureListeners, Objects.requireNonNull(listener, "listener"));
+        failureListeners.add(registration);
+        return registration;
     }
 
     /**
@@ -393,8 +463,9 @@ public final class LlmRegistry<T> implements AutoCloseable {
      * reload, so a listener that reloads recurses.
      *
      * @return what changed, or empty when the reloaded configuration equals the one already
-     *     in effect. The comparison is record equality on the parsed configuration, not on
-     *     the text, so reformatting a layer changes nothing and publishes nothing.
+     *     in effect. The comparison is record equality on the parsed configuration and on
+     *     the effects of the key rules, not on the text, so reformatting a layer changes
+     *     nothing and publishes nothing.
      * @throws ConfigValidationException if a layer does not parse or does not validate
      * @throws ConfigAccessException if a layer cannot be read
      * @throws RuntimeException whatever a provider's builder threw. Nothing was swapped: the
@@ -407,13 +478,13 @@ public final class LlmRegistry<T> implements AutoCloseable {
         // after its listeners have already announced it. Readers never take this lock.
         synchronized (reloadLock) {
             Map<String, LlmBundle<T>> previous = bundles;
-            Map<String, LlmBundle<T>> staged;
+            SnapshotLoader.Loaded<T> staged;
             ReloadChange change;
             try {
-                staged = loader.load(previous);
+                staged = loader.load(lastLoad);
                 // Inside the try as well: everything that can fail must be reported, or
                 // reloadQuietly() would swallow it with no log and no listener called.
-                change = ReloadChange.between(previous, staged);
+                change = ReloadChange.between(previous, staged.bundles());
             } catch (RuntimeException e) {
                 // ADR-0031: logged whether or not anyone listens, and whether or not this
                 // reload has a caller to throw to. Without it, a typo in a config file makes
@@ -429,14 +500,26 @@ public final class LlmRegistry<T> implements AutoCloseable {
                 // A wakeup that turned out to change nothing: an unrelated file in a watched
                 // directory, a save that rewrote the same bytes, or an application asking
                 // for a reload after writing what was already there. Publishing here would
-                // hand out new instances of identical bundles for no reason.
+                // hand out new instances of identical bundles for no reason. The key rules
+                // may still have a new value to warn about.
+                accepted(staged);
                 return Optional.empty();
             }
 
-            bundles = staged;   // THE swap: one write, whole snapshot, nothing torn
+            bundles = staged.bundles();   // THE swap: one write, whole snapshot, nothing torn
+            accepted(staged);
             notify(reloadListeners, change, "reload");
             return Optional.of(change);
         }
+    }
+
+    /**
+     * Records a load as the one the next is compared with, and writes what its key rules have
+     * to say. Called with {@link #reloadLock} held, and only once nothing can undo the load.
+     */
+    private void accepted(SnapshotLoader.Loaded<T> loaded) {
+        lastLoad = loaded;
+        loaded.logEffects();
     }
 
     /**
@@ -480,8 +563,8 @@ public final class LlmRegistry<T> implements AutoCloseable {
      * @param target the layer to write, which must be one of this registry's own
      * @param text the layer's new content, as HOCON
      * @return what changed, or empty when the new text means exactly what was already live —
-     *     the comparison is on the parsed configuration, so a reformatting is stored and
-     *     reported as no change
+     *     the comparison is on the parsed configuration and on the effects of the key rules,
+     *     so a reformatting is stored and reported as no change
      * @throws ConfigValidationException if the layer is not one of this registry's own,
      *     or if the text does not parse or does not validate
      * @throws ConfigAccessException if the text validates but cannot be stored, or if
@@ -552,7 +635,8 @@ public final class LlmRegistry<T> implements AutoCloseable {
      * @throws StaleLayerException if the layer no longer holds {@code expected}. Nothing was
      *     published and nothing was stored.
      * @throws ConfigValidationException if the layer is not one of this registry's own,
-     *     or if the text does not parse or does not validate
+     *     if the layer returns {@code null} from {@link ConfigSource#text()}, or if the text
+     *     does not parse or does not validate
      * @throws ConfigAccessException if the text validates but cannot be stored, or if
      *     another layer cannot be read while it is validated. The previous configuration is
      *     back in place and no listener ran. For a file layer this means the layer's
@@ -578,6 +662,10 @@ public final class LlmRegistry<T> implements AutoCloseable {
         requireOwnLayer(target);
         synchronized (reloadLock) {
             String current = target.text();
+            if (current == null) {
+                throw new ConfigValidationException(
+                        "Configuration source '" + target.id() + "' returned no text");
+            }
             if (!current.equals(expected)) {
                 throw new StaleLayerException(target.id(), current);
             }
@@ -597,10 +685,10 @@ public final class LlmRegistry<T> implements AutoCloseable {
         StagedWrite staged = StagedWrite.prepare(target, text);
         try {
             Map<String, LlmBundle<T>> previous = bundles;
-            Map<String, LlmBundle<T>> next = loader.load(previous, staging(target, staged));
-            ReloadChange change = ReloadChange.between(previous, next);
+            SnapshotLoader.Loaded<T> next = loader.load(lastLoad, staging(target, staged));
+            ReloadChange change = ReloadChange.between(previous, next.bundles());
 
-            bundles = next;   // published, but nobody is told: this is the caller's change
+            bundles = next.bundles();   // published, but nobody is told: this is the caller's change
             boolean stored = false;
             try {
                 staged.commit();
@@ -614,6 +702,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
                     bundles = previous;
                 }
             }
+            accepted(next);
             return change.isEmpty() ? Optional.empty() : Optional.of(change);
         } finally {
             staged.discard();
@@ -657,10 +746,21 @@ public final class LlmRegistry<T> implements AutoCloseable {
         }
     }
 
-    private static <E> void notify(List<Consumer<E>> listeners, E event, String what) {
-        for (Consumer<E> listener : listeners) {
+    int reloadListenerCount() {
+        return reloadListeners.size();
+    }
+
+    int failureListenerCount() {
+        return failureListeners.size();
+    }
+
+    private static <E> void notify(List<Registration<E>> listeners, E event, String what) {
+        for (Registration<E> registration : listeners) {
+            if (registration.isClosed()) {
+                continue;
+            }
             try {
-                listener.accept(event);
+                registration.listener.accept(event);
             } catch (RuntimeException | LinkageError | AssertionError e) {
                 // Not RuntimeException alone. An application's listener that fails an assert,
                 // or reaches a class missing from its classpath, throws an Error, and on the
@@ -669,6 +769,36 @@ public final class LlmRegistry<T> implements AutoCloseable {
                 // not this listener's to report (AGENTS.md).
                 log.error("modelrack4j {} listener threw; the reload itself is unaffected",
                         what, e);
+            }
+        }
+    }
+
+    /**
+     * One listener registration in a {@link CopyOnWriteArrayList}.
+     *
+     * <p>Identity equality keeps two registrations of the same {@link Consumer} distinct, so
+     * closing one removes only that entry. {@link AtomicBoolean} makes {@link #close()}
+     * idempotent and lets {@link #notify} skip a registration closed during the same reload.
+     */
+    private static final class Registration<E> implements ListenerRegistration {
+
+        private final List<Registration<E>> list;
+        private final Consumer<E> listener;
+        private final AtomicBoolean closed = new AtomicBoolean();
+
+        Registration(List<Registration<E>> list, Consumer<E> listener) {
+            this.list = list;
+            this.listener = listener;
+        }
+
+        boolean isClosed() {
+            return closed.get();
+        }
+
+        @Override
+        public void close() {
+            if (closed.compareAndSet(false, true)) {
+                list.remove(this);
             }
         }
     }
@@ -690,8 +820,20 @@ public final class LlmRegistry<T> implements AutoCloseable {
                 chatModelListeners;
         private Function<? super LlmConfig, ? extends List<? extends ModerationModelListener>>
                 moderationModelListeners;
+        private KeyPolicy keyPolicy = KeyPolicy.none();
 
         private Builder() {
+        }
+
+        private Builder(Builder<?> source, CustomPropertiesHandler<T> customPropertiesHandler) {
+            this.sources = source.sources;
+            this.watch = source.watch;
+            this.debounce = source.debounce;
+            this.notifier = source.notifier;
+            this.customPropertiesHandler = customPropertiesHandler;
+            this.chatModelListeners = source.chatModelListeners;
+            this.moderationModelListeners = source.moderationModelListeners;
+            this.keyPolicy = source.keyPolicy;
         }
 
         /**
@@ -707,7 +849,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
          *
          * <pre>{@code
          * LlmRegistry<Void> registry = LlmRegistry.builder()
-         *         .configFiles(List.of(base))
+         *         .configFiles(base)
          *         .chatModelListeners(config -> List.of(new RequestLogger(config.name())))
          *         .build();
          * }</pre>
@@ -755,6 +897,31 @@ public final class LlmRegistry<T> implements AutoCloseable {
         }
 
         /**
+         * Sets the application's rules on what its configuration files may set.
+         *
+         * <p>Optional; the default is {@link KeyPolicy#none()}, which leaves every block as the
+         * file wrote it. The rules are fixed here: every reload, and every
+         * {@link WritableConfigSource} store, is checked against the same policy, and a text
+         * that a {@code reject} rule forbids is refused like any invalid text (ADR-0069).
+         *
+         * <pre>{@code
+         * LlmRegistry<Void> registry = LlmRegistry.builder()
+         *         .configFiles(base)
+         *         .keyPolicy(KeyPolicy.builder()
+         *                 .forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())
+         *                 .build())
+         *         .build();
+         * }</pre>
+         *
+         * @param policy the rules, not null
+         * @return this builder
+         */
+        public Builder<T> keyPolicy(KeyPolicy policy) {
+            this.keyPolicy = Objects.requireNonNull(policy, "policy");
+            return this;
+        }
+
+        /**
          * Sets what turns each configuration's {@code custom-properties} block into an object
          * of your own, and fixes the type this registry hands back.
          *
@@ -765,7 +932,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
          *
          * <pre>{@code
          * LlmRegistry<SupportProps> registry = LlmRegistry.builder()
-         *         .configFiles(List.of(base, local))
+         *         .configFiles(base, local)
          *         .customPropertiesHandler(config -> mapper.readValue(
          *                 config.customPropertiesText(), SupportProps.class))
          *         .build();
@@ -775,28 +942,32 @@ public final class LlmRegistry<T> implements AutoCloseable {
          * {@link LlmConfig#name()}, and one that depends on the provider on
          * {@link LlmConfig#provider()}.
          *
-         * @param <U> the type the handler produces, which becomes this builder's own
-         * @param handler the handler, or null for none
-         * @return this builder, now typed to {@code U}
-         * @implNote It changes the builder's type parameter, and it does that by setting the
-         *     field and returning {@code this} rather than by building a new
-         *     {@code Builder<U>}. Constructing a fresh one compiles and silently drops
-         *     everything already set — the sources, {@code watch}, {@code debounce}, the
-         *     notifier — so the order in which a caller chains these methods would change the
-         *     result.
-         *     <p>Because the returned builder <em>is</em> this one, a reference kept under the
-         *     old type describes an object that no longer matches it. Chain the calls, as every
-         *     example here does, rather than storing an intermediate builder and using it
-         *     again afterwards.
+         * <p>Returns a <strong>new</strong> {@code Builder<U>} carrying all settings configured
+         * so far, leaving this builder unchanged. To clear a handler previously set on a
+         * builder, call {@link #withoutCustomPropertiesHandler()}.
+         *
+         * @param <U> the type the handler produces, which becomes the returned builder's own
+         * @param handler the handler, never {@code null}
+         * @return a new builder typed to {@code U}, with all other settings copied
+         * @throws NullPointerException if {@code handler} is null
          */
-        @SuppressWarnings("unchecked")
         public <U> Builder<U> customPropertiesHandler(CustomPropertiesHandler<U> handler) {
-            // Safe because the next statement overwrites the field: no handler of the old type
-            // survives the call, and the field is read only by build(), by which time the
-            // builder's type parameter and its handler's agree.
-            Builder<U> retyped = (Builder<U>) this;
-            retyped.customPropertiesHandler = handler;
-            return retyped;
+            Objects.requireNonNull(handler, "handler");
+            return new Builder<>(this, handler);
+        }
+
+        /**
+         * Clears any {@link CustomPropertiesHandler} and returns a new builder typed to
+         * {@link Void}.
+         *
+         * <p>All other settings configured on this builder — sources, watching, debounce,
+         * notifier, model listeners, and key policy — are copied to the returned builder, and
+         * this builder is left unchanged.
+         *
+         * @return a new builder with no custom-properties handler
+         */
+        public Builder<Void> withoutCustomPropertiesHandler() {
+            return new Builder<>(this, null);
         }
 
         /**
@@ -811,6 +982,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
          * @param files the layers, <strong>lowest precedence first</strong>, so the last
          *     entry wins on conflict
          * @return this builder
+         * @throws NullPointerException if {@code files} or any element is null
          */
         public Builder<T> configFiles(List<Path> files) {
             List<Path> copy = List.copyOf(Objects.requireNonNull(files, "files"));
@@ -820,6 +992,19 @@ public final class LlmRegistry<T> implements AutoCloseable {
             }
             this.sources = List.copyOf(asSources);
             return this;
+        }
+
+        /**
+         * Sets the configuration layers, as files. Varargs shorthand for
+         * {@link #configFiles(List)}.
+         *
+         * @param files the layers, <strong>lowest precedence first</strong>, so the last
+         *     entry wins on conflict
+         * @return this builder
+         * @throws NullPointerException if {@code files} or any element is null
+         */
+        public Builder<T> configFiles(Path... files) {
+            return configFiles(List.of(Objects.requireNonNull(files, "files")));
         }
 
         /**
@@ -839,10 +1024,23 @@ public final class LlmRegistry<T> implements AutoCloseable {
          *
          * @param sources the layers, <strong>lowest precedence first</strong>
          * @return this builder
+         * @throws NullPointerException if {@code sources} or any element is null
          */
         public Builder<T> sources(List<ConfigSource> sources) {
             this.sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
             return this;
+        }
+
+        /**
+         * Sets the configuration layers, from anywhere. Varargs shorthand for
+         * {@link #sources(List)}.
+         *
+         * @param sources the layers, <strong>lowest precedence first</strong>
+         * @return this builder
+         * @throws NullPointerException if {@code sources} or any element is null
+         */
+        public Builder<T> sources(ConfigSource... sources) {
+            return sources(List.of(Objects.requireNonNull(sources, "sources")));
         }
 
         /**
@@ -856,7 +1054,8 @@ public final class LlmRegistry<T> implements AutoCloseable {
          * be set.
          *
          * <p>The registry owns it from {@link #build()} on, and closes it in
-         * {@link LlmRegistry#close()}.
+         * {@link LlmRegistry#close()}. A {@code build()} that fails closes it too, because it
+         * returns no registry to close.
          *
          * @param notifier the notifier, or {@code null} for none
          * @return this builder
@@ -903,15 +1102,11 @@ public final class LlmRegistry<T> implements AutoCloseable {
          *
          * @param debounce the quiet period, positive
          * @return this builder
-         * @throws IllegalArgumentException if the duration is zero or negative
+         * @throws IllegalArgumentException if the duration is zero, negative, or too large to
+         *     represent in nanoseconds
          */
         public Builder<T> debounce(Duration debounce) {
-            Objects.requireNonNull(debounce, "debounce");
-            if (debounce.isZero() || debounce.isNegative()) {
-                throw new IllegalArgumentException(
-                        "debounce must be positive, but was " + debounce);
-            }
-            this.debounce = debounce;
+            this.debounce = FileChangeNotifier.validateDebounce(debounce);
             return this;
         }
 
@@ -921,63 +1116,52 @@ public final class LlmRegistry<T> implements AutoCloseable {
          *
          * @return the registry
          * @throws ConfigValidationException if no layer was given, two layers share an id,
-         *     any block is invalid or carries a key the schema does not know, a configuration
-         *     is set to {@code null}, any provider or the custom-properties handler rejects a
-         *     configuration, a listener function fails, a provider builds a model without the
-         *     listeners it was given, or watching was asked for and no layer is a file. A configuration
-         *     that defines no names is not an error: the registry is simply empty
+         *     any block is invalid, carries a key the schema does not know or violates a
+         *     {@code reject} key rule, a configuration is set to {@code null}, any provider or
+         *     the custom-properties handler rejects a configuration, a listener function fails,
+         *     a provider builds a model without the listeners it was given, or watching was
+         *     asked for and no layer is a file. A configuration that defines no names is not an
+         *     error: the registry is simply empty
          * @throws ConfigAccessException if any layer cannot be read
          * @throws UncheckedIOException if watching is enabled and a configured directory
          *     cannot be watched
          */
         public LlmRegistry<T> build() {
-            List<Layer> layers = Layer.of(ConfigSources.validated(sources));
-            // Chosen before the layers are loaded so that an impossible combination —
-            // watch(true) with no files — is reported before any work, rather than after a
-            // slow load.
-            ChangeNotifier chosen = chooseNotifier(layers);
-            LlmRegistry<T> registry;
+            ChangeNotifier chosen = notifier;
             try {
+                List<Layer> layers = Layer.of(ConfigSources.validated(sources));
+                // Chosen before the layers are loaded so that an impossible combination —
+                // watch(true) with no files — is reported before any work, rather than after a
+                // slow load.
+                chosen = chooseNotifier(layers);
                 SnapshotLoader<T> loader = new SnapshotLoader<>(layers, customPropertiesHandler,
-                        chatModelListeners, moderationModelListeners);
-                registry = new LlmRegistry<>(layers, loader, loader.load(Map.of()));
-            } catch (RuntimeException e) {
-                // A bad layer must not leave a notifier the caller thinks we took ownership
-                // of: build() does not return, so nobody else can close it.
+                        chatModelListeners, moderationModelListeners, keyPolicy);
+                SnapshotLoader.Loaded<T> loaded = loader.load(SnapshotLoader.Loaded.nothing());
+                LlmRegistry<T> registry = new LlmRegistry<>(layers, loader, loaded);
+                if (chosen != null) {
+                    registry.notifier.set(chosen);
+                    chosen.start(registry::reloadQuietly);
+                }
+                loaded.logEffects();
+                return registry;
+            } catch (RuntimeException | Error e) {
+                // Whatever failed, build() does not return, so nobody else can close the
+                // notifier: not one that allocated something before start() threw, and not one
+                // the caller handed over. An Error counts, because a handler, a listener
+                // function and a provider factory are application code that can raise one.
                 closeSuppressing(chosen, e);
-                throw e;
-            }
-            if (chosen != null) {
-                registry.notifier.set(chosen);
-                startOrClose(chosen, registry);
-            }
-            return registry;
-        }
-
-        /**
-         * Starts the notifier, closing it if starting fails.
-         *
-         * @implNote Without this, a notifier that allocated something before throwing would
-         *     be left open with nobody holding a reference to close it: {@code build()} does
-         *     not return, so the caller never sees the registry that owns it.
-         */
-        private static void startOrClose(ChangeNotifier notifier, LlmRegistry<?> registry) {
-            try {
-                notifier.start(registry::reloadQuietly);
-            } catch (RuntimeException e) {
-                closeSuppressing(notifier, e);
                 throw e;
             }
         }
 
         /** Closes {@code notifier}, attaching a failing close to {@code primary}. */
-        private static void closeSuppressing(ChangeNotifier notifier, RuntimeException primary) {
+        private static void closeSuppressing(ChangeNotifier notifier, Throwable primary) {
             if (notifier == null) {
                 return;
             }
             try {
                 notifier.close();
-            } catch (RuntimeException closeFailed) {
+            } catch (RuntimeException | Error closeFailed) {
                 primary.addSuppressed(closeFailed);
             }
         }

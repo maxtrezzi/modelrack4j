@@ -54,6 +54,10 @@ public final class MistralProviderFactory implements ProviderFactory {
     static final String MODERATION_MODEL_NAME =
             MistralAiChatModelName.MISTRAL_MODERATION_LATEST.toString();
 
+    /** Creates a Mistral AI provider factory. Used by {@link java.util.ServiceLoader}. */
+    public MistralProviderFactory() {
+    }
+
     @Override
     public String providerId() {
         return PROVIDER_ID;

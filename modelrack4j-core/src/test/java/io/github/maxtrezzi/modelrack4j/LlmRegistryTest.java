@@ -22,6 +22,9 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.memory.ChatMemory;
+import io.github.maxtrezzi.modelrack4j.spi.ProviderFactory;
+import io.github.maxtrezzi.modelrack4j.spi.TokenEstimation;
+import io.github.maxtrezzi.modelrack4j.testing.FakeProviderFactory;
 import io.github.maxtrezzi.modelrack4j.testing.FakeStrictProviderFactory;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -38,6 +41,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Building the registry: defaults, lookup, provider discovery and the capability rules. */
 class LlmRegistryTest {
@@ -287,6 +292,101 @@ class LlmRegistryTest {
                     """);
 
             assertThat(registry.get("SL").chatMemoryProvider()).isPresent();
+        }
+
+        @Test
+        @DisplayName("is rejected when the provider reports no token estimation capability")
+        void nullTokenEstimationIsRefused() throws IOException {
+            assertThatThrownBy(() -> registryOf("""
+                    llm { SL { provider = fake-null-token-estimation, api-key = "k", model-name = "m"
+                               memory { type = token-window, max-tokens = 500 } } }
+                    """))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("llm.SL")
+                    .hasMessageContaining("fake-null-token-estimation")
+                    .hasMessageContaining("reported no token estimation capability");
+
+            // Without token-window memory the capability is not consulted.
+            var withoutTokenWindow = registryOf("""
+                    llm { SL { provider = fake-null-token-estimation, api-key = "k", model-name = "m" } }
+                    """);
+            assertThat(withoutTokenWindow.get("SL").chatModel()).isNotNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("factory discovery")
+    class FactoryDiscovery {
+
+        @ParameterizedTest
+        @NullSource
+        @ValueSource(strings = {"", "   "})
+        @DisplayName("a factory returning a null or blank providerId is rejected")
+        void blankProviderIdIsRefused(String badId) {
+            ProviderFactory bad = factoryWithId(badId);
+
+            assertThatThrownBy(() -> SnapshotLoader.indexFactories(List.of(bad)))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining(bad.getClass().getName())
+                    .hasMessageContaining("blank providerId");
+        }
+
+        @Test
+        @DisplayName("two factories claiming the same providerId are rejected, naming both")
+        void duplicateProviderIdIsRefused() {
+            ProviderFactory first = factoryWithId("dup");
+            ProviderFactory second = new FakeProviderFactory() {
+                @Override
+                public String providerId() {
+                    return "dup";
+                }
+
+                @Override
+                public TokenEstimation tokenEstimation() {
+                    return TokenEstimation.LOCAL;
+                }
+
+                @Override
+                public boolean supportsModeration() {
+                    return false;
+                }
+            };
+
+            assertThatThrownBy(() -> SnapshotLoader.indexFactories(List.of(first, second)))
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("providerId 'dup'")
+                    .hasMessageContaining(first.getClass().getName())
+                    .hasMessageContaining(second.getClass().getName());
+        }
+
+        @Test
+        @DisplayName("distinct factories are indexed by their providerId")
+        void distinctFactoriesAreIndexed() {
+            ProviderFactory alpha = factoryWithId("alpha");
+            ProviderFactory beta = factoryWithId("beta");
+
+            assertThat(SnapshotLoader.indexFactories(List.of(alpha, beta)))
+                    .containsEntry("alpha", alpha)
+                    .containsEntry("beta", beta);
+        }
+
+        private ProviderFactory factoryWithId(String id) {
+            return new FakeProviderFactory() {
+                @Override
+                public String providerId() {
+                    return id;
+                }
+
+                @Override
+                public TokenEstimation tokenEstimation() {
+                    return TokenEstimation.LOCAL;
+                }
+
+                @Override
+                public boolean supportsModeration() {
+                    return false;
+                }
+            };
         }
     }
 
@@ -742,6 +842,146 @@ class LlmRegistryTest {
             assertThat(change.get().updated()).containsExactly("SL");
             assertThat(registry.get("SL")).isNotSameAs(before);
             assertThat(registry.get("SL").config().baseUrl()).contains("http://127.0.0.1:2");
+        }
+    }
+
+    @Nested
+    @DisplayName("non-throwing lookup and snapshot symmetry")
+    class NonThrowingLookup {
+
+        @Test
+        @DisplayName("find() and contains() agree for present and absent names on registry and snapshot")
+        void findAndContainsForPresentAndAbsent() throws IOException {
+            var registry = registryOf("""
+                    llm { SL { provider = fake-local, api-key = "k", model-name = "m" } }
+                    """);
+            LlmSnapshot<Void> snapshot = registry.snapshot();
+
+            assertThat(registry.contains("SL")).isTrue();
+            assertThat(registry.find("SL")).containsSame(registry.get("SL"));
+            assertThat(registry.contains("NOPE")).isFalse();
+            assertThat(registry.find("NOPE")).isEmpty();
+
+            assertThat(snapshot.contains("SL")).isTrue();
+            assertThat(snapshot.find("SL")).containsSame(snapshot.get("SL"));
+            assertThat(snapshot.contains("NOPE")).isFalse();
+            assertThat(snapshot.find("NOPE")).isEmpty();
+        }
+
+        @Test
+        @DisplayName("find(null) and contains(null) throw NullPointerException on registry and snapshot")
+        void nullNameThrowsNullPointerException() throws IOException {
+            var registry = registryOf("""
+                    llm { SL { provider = fake-local, api-key = "k", model-name = "m" } }
+                    """);
+            LlmSnapshot<Void> snapshot = registry.snapshot();
+
+            assertThatThrownBy(() -> registry.find(null)).isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> registry.contains(null)).isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> snapshot.find(null)).isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> snapshot.contains(null)).isInstanceOf(NullPointerException.class);
+        }
+
+        @Test
+        @DisplayName("find() and contains() track additions and removals across reloads while a held snapshot stays frozen")
+        void findAndContainsReflectReloadsWhileSnapshotStaysFrozen() throws IOException {
+            var registry = registryOf("""
+                    llm { SL { provider = fake-local, api-key = "k", model-name = "m1" } }
+                    """);
+            LlmSnapshot<Void> beforeAdd = registry.snapshot();
+
+            Files.writeString(lastFile, """
+                    llm {
+                      SL { provider = fake-local, api-key = "k", model-name = "m1" }
+                      SH { provider = fake-local, api-key = "k", model-name = "m2" }
+                    }
+                    """, StandardCharsets.UTF_8);
+            assertThat(registry.reload()).isPresent();
+
+            assertThat(registry.contains("SH")).isTrue();
+            assertThat(registry.find("SH")).isPresent()
+                    .get().extracting(b -> b.config().modelName()).isEqualTo("m2");
+            assertThat(beforeAdd.contains("SH")).isFalse();
+            assertThat(beforeAdd.find("SH")).isEmpty();
+
+            LlmSnapshot<Void> beforeRemove = registry.snapshot();
+
+            Files.writeString(lastFile, """
+                    llm { SL { provider = fake-local, api-key = "k", model-name = "m1" } }
+                    """, StandardCharsets.UTF_8);
+            assertThat(registry.reload()).isPresent();
+
+            assertThat(registry.contains("SH")).isFalse();
+            assertThat(registry.find("SH")).isEmpty();
+            assertThat(beforeRemove.contains("SH")).isTrue();
+            assertThat(beforeRemove.find("SH")).isPresent()
+                    .get().extracting(b -> b.config().modelName()).isEqualTo("m2");
+        }
+    }
+
+    @Nested
+    @DisplayName("sealed ModelrackException hierarchy (ADR-0071)")
+    class ExceptionHierarchy {
+
+        @Test
+        @DisplayName("ModelrackException is sealed over the four library exceptions")
+        void sealedOverExactlyFourExceptions() {
+            assertThat(ModelrackException.class.isSealed()).isTrue();
+            assertThat(ModelrackException.class.getPermittedSubclasses())
+                    .containsExactlyInAnyOrder(
+                            ConfigAccessException.class,
+                            ConfigValidationException.class,
+                            StaleLayerException.class,
+                            UnknownConfigurationException.class);
+
+            assertThat(new ConfigAccessException("io")).isInstanceOf(ModelrackException.class);
+            assertThat(new ConfigValidationException("bad")).isInstanceOf(ModelrackException.class);
+            assertThat(new StaleLayerException("layer", "cur")).isInstanceOf(ModelrackException.class);
+            assertThat(new UnknownConfigurationException("SL")).isInstanceOf(ModelrackException.class);
+        }
+
+        @Test
+        @DisplayName("ConfigAccessException and ConfigValidationException remain unrelated siblings (ADR-0053)")
+        void accessAndValidationRemainDisjointSiblings() {
+            assertThat(ConfigValidationException.class.isAssignableFrom(ConfigAccessException.class))
+                    .isFalse();
+            assertThat(ConfigAccessException.class.isAssignableFrom(ConfigValidationException.class))
+                    .isFalse();
+            assertThat(new ConfigAccessException("io"))
+                    .isInstanceOf(ModelrackException.class)
+                    .isNotInstanceOf(ConfigValidationException.class);
+            assertThat(new ConfigValidationException("bad"))
+                    .isInstanceOf(ModelrackException.class)
+                    .isNotInstanceOf(ConfigAccessException.class);
+        }
+
+        @Test
+        @DisplayName("catching ModelrackException handles all four library failures from real operations")
+        void realFailuresAreCaughtAsModelrackException() throws IOException {
+            Path file = dir.resolve("ex-hierarchy.conf");
+            String initial = "llm { SL { provider = fake-local, api-key = \"k\", model-name = \"m\" } }\n";
+            Files.writeString(file, initial, StandardCharsets.UTF_8);
+            WritableConfigSource writable = ConfigSource.ofWritableFile(file);
+
+            assertThatThrownBy(() -> LlmRegistry.builder()
+                    .configFiles(dir.resolve("does-not-exist.conf"))
+                    .build())
+                    .isInstanceOf(ModelrackException.class)
+                    .isInstanceOf(ConfigAccessException.class);
+
+            assertThatThrownBy(() -> registryOf("llm { SL { provider = nope } }"))
+                    .isInstanceOf(ModelrackException.class)
+                    .isInstanceOf(ConfigValidationException.class);
+
+            try (var registry = LlmRegistry.builder().sources(writable).build()) {
+                assertThatThrownBy(() -> registry.get("NOPE"))
+                        .isInstanceOf(ModelrackException.class)
+                        .isInstanceOf(UnknownConfigurationException.class);
+
+                assertThatThrownBy(() -> registry.storeIfUnchanged(writable, "stale", initial))
+                        .isInstanceOf(ModelrackException.class)
+                        .isInstanceOf(StaleLayerException.class);
+            }
         }
     }
 

@@ -54,10 +54,16 @@ public final class GlmProviderFactory implements ProviderFactory {
     public static final String PROVIDER_ID = "glm";
 
     /**
-     * The shortest secret HS256 accepts, in bytes. RFC 7518 section 3.2 requires a key at
-     * least as long as the hash output, and the JWT library the provider uses enforces it.
+     * The shortest secret the provider can sign a request with, in bytes. The limit is the
+     * provider's own: its client declares its HS256 algorithm with a minimum key of 128 bits,
+     * and the JWT library refuses anything shorter. RFC 7518 section 3.2 asks for more, 256
+     * bits, so this is not the standard's number.
      */
     private static final int MIN_SECRET_BYTES = 16;
+
+    /** Creates a GLM provider factory. Used by {@link java.util.ServiceLoader}. */
+    public GlmProviderFactory() {
+    }
 
     @Override
     public String providerId() {
@@ -115,8 +121,8 @@ public final class GlmProviderFactory implements ProviderFactory {
             // The length of a secret that is already invalid is safe to print, and it
             // separates a truncated key from a placeholder. The key itself never is
             // (ADR-0047).
-            throw rejected(config, "its secret part is " + secretBytes + " bytes, and HS256"
-                    + " signing needs at least " + MIN_SECRET_BYTES);
+            throw rejected(config, "its secret part is " + secretBytes + " bytes, and signing"
+                    + " a request needs at least " + MIN_SECRET_BYTES);
         }
     }
 

@@ -26,4 +26,17 @@ record FixedConfigSource(String id, String text) implements ConfigSource {
         Objects.requireNonNull(text, "text");
         ConfigSources.requireUsableId(id);
     }
+
+    /**
+     * Returns the id and never the text, which can hold an {@code api-key} written in clear.
+     *
+     * @return the source with its text replaced by {@code ***}
+     * @implNote The method a record generates prints every component, and this record is
+     *     reachable from {@link LlmRegistry#sources()} and from a {@link ReloadFailure}, so
+     *     logging either one printed the credential (ADR-0047).
+     */
+    @Override
+    public String toString() {
+        return "FixedConfigSource[id=" + id + ", text=***]";
+    }
 }

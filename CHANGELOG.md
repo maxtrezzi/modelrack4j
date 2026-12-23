@@ -9,6 +9,188 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 release. Breaking changes will be called out under **Changed** with the migration, but they
 will not be held back for a major bump until the API settles at `1.0.0`.
 
+## [0.6.0] — 2026-12-23
+
+### Added
+
+- **Key rules: an application can say, in code, what its configuration files may set.**
+  `LlmRegistry.Builder.keyPolicy(KeyPolicy)` takes an ordered list of rules. Each rule has a
+  scope (every block, a provider, a block name, or a glob on `model-name`), a key, and one of
+  four actions: `reject()`, `ignore()`, `force(value)` or `defaultTo(value)`
+  ([ADR-0069](docs/adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md)):
+
+  ```java
+  var registry = LlmRegistry.builder()
+          .configFiles(List.of(path))
+          .keyPolicy(KeyPolicy.builder()
+                  .forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())
+                  .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(false))
+                  .build())
+          .build();
+  ```
+
+  The rules run on the block as the files wrote it, before the library's defaults, so
+  `reject` and `defaultTo` can tell a key the file set from one it did not. A file cannot
+  declare or remove a rule. A `reject` that a file violates fails `build()`, a reload or a
+  `store()` with a `ConfigValidationException` that names the key, the file and line, and the
+  rule; on a reload or a store the previous configuration stays live. A forced or default value
+  goes through the same validation as a written one. What the rules changed is on the bundle,
+  in `policyEffects()`, as `IGNORED`, `FORCED` or `DEFAULTED`, without the value. An edit that a
+  rule overrides is logged at `WARN`, also when a reload changes nothing because of it
+  ([ADR-0070](docs/adr/0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md)). The
+  values of `api-key` and `memory` are never printed, and user-info in `base-url` is hidden.
+  Without a policy, the rules change nothing.
+
+- **An eighth example, `KeyRules`** (`./run-rules.sh`), free: all four actions on two blocks,
+  the effects on each bundle, and an edit that breaks a rule refused by the reload while the
+  previous configuration stays live.
+
+- **Non-throwing lookup and registry/snapshot symmetry.** `LlmRegistry` and `LlmSnapshot` now
+  both provide `find(String)` returning `Optional<LlmBundle<T>>` (empty when absent instead of
+  throwing `UnknownConfigurationException`), and `LlmRegistry` adds `contains(String)` to match
+  `LlmSnapshot.contains(String)`. On `LlmRegistry`, `find(String)` reads the live snapshot once,
+  avoiding the race between `contains(name)` and `get(name)`.
+- **Varargs overloads on `LlmRegistry.Builder`.** Added `configFiles(Path...)` and
+  `sources(ConfigSource...)` alongside the existing `List` overloads. Both reject a `null` array
+  or any `null` element with `NullPointerException`.
+- **`LlmRegistry.Builder.withoutCustomPropertiesHandler()`.** Clears any registered
+  `CustomPropertiesHandler` and returns a new `Builder<Void>` copying all other builder settings,
+  leaving the previous builder unchanged.
+- **`LlmConfig.builder()` and `LlmConfig.toBuilder()`.** Ergonomic builder for `LlmConfig` whose
+  defaults match `modelrack4j-reference.conf` (`timeout = 60s`, boolean flags `false`, optional
+  fields empty, `customPropertiesText = "{}"`), delegating to the record constructor for
+  validation. Optional setters accept `null` to clear a field back to empty.
+- **Sealed common base exception `ModelrackException`**
+  ([ADR-0071](docs/adr/0071-a-sealed-common-base-for-library-exceptions.md), amending
+  [ADR-0053](docs/adr/0053-a-separate-exception-for-a-layer-that-cannot-be-reached.md)). Permits
+  exactly `ConfigValidationException`, `ConfigAccessException`, `StaleLayerException` and
+  `UnknownConfigurationException`, letting callers catch every library-defined exception together
+  or pattern-match exhaustively. `ConfigAccessException` and `ConfigValidationException` remain
+  unrelated siblings beneath it: catching one still never catches the other.
+
+### Changed
+
+- **Breaking for record patterns (source): `LlmBundle` has a seventh component,
+  `policyEffects`**, a `List<PolicyEffect>`, empty when no key rule changed anything. The
+  six-argument constructor is kept, so code that builds a bundle by hand still compiles.
+  `LlmBundle.equals` now also compares the effects. **Migration:** on Java 21 or later, a record
+  pattern that takes an `LlmBundle` apart needs a seventh part, for example `var effects`.
+- **A reload reports a name as updated when only the effects of its key rules changed**, for
+  example when a file stops setting a key that a rule ignores. The parsed configuration is the
+  same, but the bundle's report is not, so the bundle is rebuilt. Without a policy this cannot
+  happen.
+- **Breaking (source and binary): `LlmRegistry.Builder.customPropertiesHandler(...)` now rejects
+  `null` and returns a new `Builder<U>` instead of mutating and casting `this`.** Passing `null`
+  previously compiled with an unchecked cast and opened a type hole; it now throws
+  `NullPointerException`. The original `Builder<T>` is left unchanged and all other settings are
+  copied to the returned `Builder<U>`. **Migration:** replace `.customPropertiesHandler(null)`
+  with `.withoutCustomPropertiesHandler()`, and chain further builder calls on the returned
+  `Builder<U>` rather than on the previous builder variable.
+- **Breaking (binary only): `LlmRegistry.onReload(...)` and `LlmRegistry.onReloadFailure(...)`
+  now return `ListenerRegistration` instead of `void`**
+  ([ADR-0072](docs/adr/0072-reload-listeners-unsubscribe-through-a-registration-handle.md)).
+  `ListenerRegistration` extends `AutoCloseable` with a non-throwing `close()` that unregisters
+  only that specific registration (idempotent, thread-safe, and safe to call from inside a
+  listener). **Migration:** source code that ignores the return value compiles without changes;
+  bytecode compiled against `0.5.0` or earlier must be recompiled against `0.6.0`.
+- **A block with several mistakes reports the unknown keys first.** A value of the wrong type,
+  such as `timeout = soon`, or a missing `memory.type` used to stop the check, so a misspelled key
+  in the same block was reported only after the first mistake was corrected.
+  `memory { tpye = message-window }` now names `memory.tpye`. Messages about a value inside
+  `memory` or `moderation` now give its full path, for example `memory.max-messages`.
+- **The watcher thread now wakes up once a second**, to check the directories it watches. Before,
+  it slept until a file changed.
+
+### Fixed
+
+- **Hot reload no longer stops when a watched directory is renamed away and replaced**, as in
+  `mv conf conf.old && mv conf.new conf`. The watcher stayed on the renamed directory, so no later
+  edit was seen, and nothing was logged. The same check notices when a symbolic link on the way to
+  the directory leads somewhere else, for example `current` in `/srv/app/current/llm.conf`
+  ([ADR-0073](docs/adr/0073-check-that-a-watched-path-still-leads-to-the-registered-directory.md)).
+- **A listener or a handler that sets the interrupt flag of the watcher's thread no longer ends
+  hot reload in silence.** The watcher logs a `WARN` and keeps watching. Only `close()` stops it.
+- **Closing a registry while a directory is being registered again no longer logs an `ERROR`**
+  saying that the config watcher stopped.
+- **`store()` refuses every form of `include` through a symbolic link into another directory.**
+  `include"a.conf"`, without a space, and an include with a comment before the file name were not
+  recognised, so the text was accepted and the next reload read a different file. An `include`
+  inside a comment is no longer taken for a real one.
+- **`store()` checks the text with the syntax of the file it goes into.** HOCON text was accepted
+  for an `app.json` or an `app.properties`, and the next reload or start could not read the file.
+- **A `build()` that fails always closes the notifier given to `notifier(...)`.** It stayed open
+  when the failure was an `Error`, such as an `assert` in a custom-properties handler, and when
+  the builder was refused before any layer was read.
+- **A provider factory that wraps another one is no longer refused** with *"each method calls the
+  other"* when both implement only the one-argument `create` methods.
+- **`temperature = NaN` is refused**, with the same message as any value outside 0.0–2.0. HOCON
+  reads that text as a number, and up to `0.5.0` it passed the check and reached the provider.
+  This applies with or without a policy.
+- **`moderation` set to a non-block value (such as `moderation = true`) now fails with
+  `llm.<name>.moderation must be a block`** instead of reporting `moderation` as an unknown key
+  when no `KeyPolicy` rule targets `moderation.enabled`. An empty `moderation = {}` disables
+  moderation without error.
+- **Invalid `memory.max-messages` and `memory.max-tokens` bounds parsed from configuration now
+  name `llm.<name>` and the value's origin**, and run after unknown-key and missing-key checks
+  so a misspelling inside `memory` is reported first rather than masked by a range error.
+- **An overflowing watcher `debounce` duration is rejected eagerly** with
+  `IllegalArgumentException` in both `LlmRegistry.Builder.debounce(Duration)` and
+  `FileChangeNotifier.of(List, Duration)` instead of escaping later as an undocumented
+  `ArithmeticException` when the watcher starts.
+- **`LlmRegistry.storeIfUnchanged` refuses a `WritableConfigSource` whose `text()` returns
+  `null` with `ConfigValidationException`** naming the source, instead of throwing a bare
+  `NullPointerException`.
+- **Fixed `ConfigWatcher` wait-time calculation across `System.nanoTime()` wraparound and for
+  very large `debounce` durations.** Comparing raw timestamps directly could pick the wrong
+  wait time when `System.nanoTime()` wrapped from positive to negative, or treat a valid
+  deadline equal to `Long.MAX_VALUE` as having no deadline. Rounding a remaining duration near
+  `Long.MAX_VALUE` nanoseconds up to whole milliseconds also overflowed `long` arithmetic. The
+  watcher now compares signed remaining durations against the current time and rounds up
+  without overflow.
+
+### Security
+
+- **A layer made with `ConfigSource.of(id, text)` no longer prints its text.** Its `toString()`
+  contained the whole text, including an `api-key` written in clear, and printing
+  `registry.sources()` or a `ReloadFailure` prints the layers. It now prints the id and
+  `text=***`. Versions `0.1.0` to `0.5.0` are affected. The library itself never logs this text;
+  if your application prints one of these objects, check its logs.
+- **JJWT advisory GHSA-j78m-9g88-c867 (CVE-2026-142242), and what it means for an application that
+  uses the GLM provider.** A small compressed token can expand to hundreds of megabytes when it is
+  read, and exhaust the memory. The advisory is rated High and covers every version of
+  `io.jsonwebtoken:jjwt-impl` up to `0.13.0`, the latest.
+  `modelrack4j-provider-glm` brings `0.13.0`, through LangChain4j's Zhipu client, in every release
+  from `0.1.0` to `0.6.0`, this one. The other providers do not bring it.
+
+  **modelrack4j is not exposed, and using the GLM provider does not expose your application**: the
+  client only signs its own tokens, and never reads one. **You are exposed only if your own code uses
+  JJWT to read encrypted tokens that come from others.**
+
+  There is no fixed version yet. Until there is one, make your parser refuse compressed tokens:
+
+  ```java
+  Jwts.parser()
+          .zip().clear().and()     // no compression algorithm is accepted
+          .decryptWith(key)
+          .build();
+  ```
+
+  Checked with `0.13.0`: with that line a compressed token is refused with an
+  `UnsupportedJwtException`, and a token without compression is still read. When a fixed version is
+  published, set it for `io.jsonwebtoken:jjwt-impl` in your own `dependencyManagement`.
+
+### Documentation and examples
+
+- **Moderation with a streaming AiService: the pages were wrong.** They said that moderation does
+  not run on the `AiServices` streaming path. With LangChain4j `1.25.0`, a method marked `@Moderate`
+  does send the user's text to the moderation model, and LangChain4j then ignores the answer, so a
+  flagged message is still answered. If you rely on moderation there, ask
+  `bundle.moderationModel()` yourself before you send the message; the reference has the code, under
+  [Providers](docs/manual/part-2-reference.md#providers).
+- **A rejected `store()` was described as a rejected reload.** It calls no `onReloadFailure` listener
+  and logs no `WARN`: it throws. The code has not changed.
+- **`SECURITY.md`** says how to report a vulnerability.
+
 ## [0.5.0] — 2026-12-20
 
 ### Changed
@@ -774,6 +956,7 @@ than listed as one long **Added** block.
   version once and forever, so a tag written first would be a promise the publish might not
   keep (ADR-0045).
 -->
+[0.6.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.6.0
 [0.5.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.5.0
 [0.4.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.4.0
 [0.3.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.3.0

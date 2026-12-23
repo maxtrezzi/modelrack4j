@@ -1,6 +1,6 @@
 # ADR-0053: A separate exception for a layer that cannot be reached
 
-- **Status:** Accepted
+- **Status:** Accepted — common superclass amended by [ADR-0071](0071-a-sealed-common-base-for-library-exceptions.md)
 - **Date:** 2026-09-04
 - **Supersedes:** —
 - **Amends:** —
