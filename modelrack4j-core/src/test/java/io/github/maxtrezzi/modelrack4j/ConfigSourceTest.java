@@ -37,7 +37,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -934,6 +936,323 @@ class ConfigSourceTest {
         @Override
         public void close() {
             closed = true;
+        }
+    }
+
+    @Nested
+    @DisplayName("varargs builder overloads")
+    class VarargsOverloads {
+
+        @Test
+        @DisplayName("configFiles(Path...) accepts one or more files in lowest-to-highest precedence order")
+        void configFilesVarargsSingleAndMultiple() throws IOException {
+            Path base = dir.resolve("v-base.conf");
+            Path over = dir.resolve("v-over.conf");
+            Files.writeString(base, block("SL", "from-base") + "\n" + block("SH", "from-base"),
+                    StandardCharsets.UTF_8);
+            Files.writeString(over, "llm.SL.model-name = \"from-over\"\n", StandardCharsets.UTF_8);
+
+            try (LlmRegistry<Void> single = LlmRegistry.builder().configFiles(base).build()) {
+                assertThat(single.get("SL").config().modelName()).isEqualTo("from-base");
+            }
+
+            Path[] array = new Path[] {base, over};
+            LlmRegistry.Builder<Void> builder = LlmRegistry.builder().configFiles(array);
+            array[1] = base; // mutating caller's array must not affect builder
+
+            try (LlmRegistry<Void> layered = builder.build()) {
+                assertThat(layered.get("SL").config().modelName()).isEqualTo("from-over");
+                assertThat(layered.get("SH").config().modelName()).isEqualTo("from-base");
+                assertThat(layered.sources()).hasSize(2);
+            }
+        }
+
+        @Test
+        @DisplayName("sources(ConfigSource...) accepts one or more sources in lowest-to-highest precedence order")
+        void sourcesVarargsSingleAndMultiple() {
+            ConfigSource base = ConfigSource.of("v#base", block("SL", "from-base"));
+            ConfigSource over = ConfigSource.of("v#over", "llm.SL.model-name = \"from-over\"");
+
+            try (LlmRegistry<Void> single = LlmRegistry.builder().sources(base).build()) {
+                assertThat(single.sources()).containsExactly(base);
+                assertThat(single.get("SL").config().modelName()).isEqualTo("from-base");
+            }
+
+            ConfigSource[] array = new ConfigSource[] {base, over};
+            LlmRegistry.Builder<Void> builder = LlmRegistry.builder().sources(array);
+            array[1] = base;
+
+            try (LlmRegistry<Void> layered = builder.build()) {
+                assertThat(layered.sources()).containsExactly(base, over);
+                assertThat(layered.get("SL").config().modelName()).isEqualTo("from-over");
+            }
+        }
+
+        @Test
+        @DisplayName("empty varargs behave like an empty list and fail at build()")
+        void emptyVarargsFailAtBuild() {
+            assertThatThrownBy(() -> LlmRegistry.builder().configFiles().build())
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("At least one configuration source");
+            assertThatThrownBy(() -> LlmRegistry.builder().sources().build())
+                    .isInstanceOf(ConfigValidationException.class)
+                    .hasMessageContaining("At least one configuration source");
+        }
+
+        @Test
+        @DisplayName("null varargs array or null element throws NullPointerException")
+        void nullArrayOrElementThrows() throws IOException {
+            Path file = dir.resolve("v-null.conf");
+            Files.writeString(file, block("SL", "m"), StandardCharsets.UTF_8);
+            ConfigSource source = ConfigSource.of("v#1", block("SL", "m"));
+
+            assertThatThrownBy(() -> LlmRegistry.builder().configFiles((Path[]) null))
+                    .isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> LlmRegistry.builder().configFiles((Path) null))
+                    .isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> LlmRegistry.builder().configFiles(file, null))
+                    .isInstanceOf(NullPointerException.class);
+
+            assertThatThrownBy(() -> LlmRegistry.builder().sources((ConfigSource[]) null))
+                    .isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> LlmRegistry.builder().sources((ConfigSource) null))
+                    .isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> LlmRegistry.builder().sources(source, null))
+                    .isInstanceOf(NullPointerException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("listener unsubscription via ListenerRegistration (ADR-0072)")
+    class ListenerUnsubscription {
+
+        @Test
+        @DisplayName("closing a reload registration stops notifications while other listeners keep running")
+        void closeStopsReloadNotifications() {
+            MutableSource row = new MutableSource("row#1", block("SL", "v1"));
+            AtomicInteger first = new AtomicInteger();
+            AtomicInteger second = new AtomicInteger();
+
+            try (LlmRegistry<Void> registry = LlmRegistry.builder().sources(row).build()) {
+                ListenerRegistration kept = registry.onReload(c -> second.incrementAndGet());
+                try (ListenerRegistration scoped = registry.onReload(c -> first.incrementAndGet())) {
+                    assertThat(scoped).isNotNull();
+                    row.store(block("SL", "v2"));
+                    registry.reload();
+                    assertThat(first).hasValue(1);
+                    assertThat(second).hasValue(1);
+                }
+
+                row.store(block("SL", "v3"));
+                registry.reload();
+                assertThat(first).hasValue(1);
+                assertThat(second).hasValue(2);
+
+                kept.close();
+                row.store(block("SL", "v4"));
+                registry.reload();
+                assertThat(second).hasValue(2);
+            }
+        }
+
+        @Test
+        @DisplayName("closing a failure registration stops notifications while other listeners keep running")
+        void closeStopsFailureNotifications() {
+            MutableSource row = new MutableSource("row#1", block("SL", "v1"));
+            AtomicInteger first = new AtomicInteger();
+            AtomicInteger second = new AtomicInteger();
+
+            try (LlmRegistry<Void> registry = LlmRegistry.builder().sources(row).build()) {
+                ListenerRegistration reg1 = registry.onReloadFailure(f -> first.incrementAndGet());
+                ListenerRegistration reg2 = registry.onReloadFailure(f -> second.incrementAndGet());
+
+                row.store("llm { SL { provider = nope } }");
+                assertThatThrownBy(registry::reload).isInstanceOf(ConfigValidationException.class);
+                assertThat(first).hasValue(1);
+                assertThat(second).hasValue(1);
+
+                reg1.close();
+                assertThatThrownBy(registry::reload).isInstanceOf(ConfigValidationException.class);
+                assertThat(first).hasValue(1);
+                assertThat(second).hasValue(2);
+
+                reg2.close();
+                assertThatThrownBy(registry::reload).isInstanceOf(ConfigValidationException.class);
+                assertThat(second).hasValue(2);
+            }
+        }
+
+        @Test
+        @DisplayName("registering the same Consumer twice creates two independent registrations and close() is idempotent")
+        void duplicateConsumerAndIdempotentClose() {
+            MutableSource row = new MutableSource("row#1", block("SL", "v1"));
+            AtomicInteger reloadCalls = new AtomicInteger();
+            AtomicInteger failureCalls = new AtomicInteger();
+            Consumer<ReloadChange> onReload = c -> reloadCalls.incrementAndGet();
+            Consumer<ReloadFailure> onFailure = f -> failureCalls.incrementAndGet();
+
+            try (LlmRegistry<Void> registry = LlmRegistry.builder().sources(row).build()) {
+                ListenerRegistration r1 = registry.onReload(onReload);
+                ListenerRegistration r2 = registry.onReload(onReload);
+                ListenerRegistration f1 = registry.onReloadFailure(onFailure);
+                ListenerRegistration f2 = registry.onReloadFailure(onFailure);
+
+                row.store(block("SL", "v2"));
+                registry.reload();
+                assertThat(reloadCalls).hasValue(2);
+
+                // Closing r1 once removes only r1; closing r1 a second time must not remove r2.
+                r1.close();
+                r1.close();
+                row.store(block("SL", "v3"));
+                registry.reload();
+                assertThat(reloadCalls).hasValue(3);
+
+                r2.close();
+                r2.close();
+                row.store(block("SL", "v4"));
+                registry.reload();
+                assertThat(reloadCalls).hasValue(3);
+
+                // Same guarantee for failure listeners.
+                row.store("llm { SL { provider = nope } }");
+                assertThatThrownBy(registry::reload).isInstanceOf(ConfigValidationException.class);
+                assertThat(failureCalls).hasValue(2);
+
+                f1.close();
+                f1.close();
+                assertThatThrownBy(registry::reload).isInstanceOf(ConfigValidationException.class);
+                assertThat(failureCalls).hasValue(3);
+
+                f2.close();
+                f2.close();
+                assertThatThrownBy(registry::reload).isInstanceOf(ConfigValidationException.class);
+                assertThat(failureCalls).hasValue(3);
+            }
+        }
+
+        @Test
+        @DisplayName("a listener may close its own registration from inside a reload or failure callback")
+        void listenerCanCloseItselfInsideCallback() {
+            MutableSource row = new MutableSource("row#1", block("SL", "v1"));
+            AtomicInteger selfReloads = new AtomicInteger();
+            AtomicInteger otherReloads = new AtomicInteger();
+            AtomicInteger selfFailures = new AtomicInteger();
+            AtomicInteger otherFailures = new AtomicInteger();
+
+            try (LlmRegistry<Void> registry = LlmRegistry.builder().sources(row).build()) {
+                AtomicReference<ListenerRegistration> selfReload = new AtomicReference<>();
+                selfReload.set(registry.onReload(c -> {
+                    selfReloads.incrementAndGet();
+                    selfReload.get().close();
+                }));
+                registry.onReload(c -> otherReloads.incrementAndGet());
+
+                AtomicReference<ListenerRegistration> selfFailure = new AtomicReference<>();
+                selfFailure.set(registry.onReloadFailure(f -> {
+                    selfFailures.incrementAndGet();
+                    selfFailure.get().close();
+                }));
+                registry.onReloadFailure(f -> otherFailures.incrementAndGet());
+
+                row.store(block("SL", "v2"));
+                registry.reload();
+                row.store(block("SL", "v3"));
+                registry.reload();
+
+                assertThat(selfReloads).hasValue(1);
+                assertThat(otherReloads).hasValue(2);
+
+                row.store("llm { SL { provider = nope } }");
+                assertThatThrownBy(registry::reload).isInstanceOf(ConfigValidationException.class);
+                assertThatThrownBy(registry::reload).isInstanceOf(ConfigValidationException.class);
+
+                assertThat(selfFailures).hasValue(1);
+                assertThat(otherFailures).hasValue(2);
+            }
+        }
+
+        @Test
+        @DisplayName("closing another listener's registration inside a callback skips it even on the current reload")
+        void closingAnotherRegistrationInsideCallbackSkipsItImmediately() {
+            MutableSource row = new MutableSource("row#1", block("SL", "v1"));
+            AtomicInteger secondCalls = new AtomicInteger();
+            AtomicReference<ListenerRegistration> secondReg = new AtomicReference<>();
+
+            try (LlmRegistry<Void> registry = LlmRegistry.builder().sources(row).build()) {
+                registry.onReload(c -> secondReg.get().close());
+                secondReg.set(registry.onReload(c -> secondCalls.incrementAndGet()));
+
+                row.store(block("SL", "v2"));
+                registry.reload();
+                row.store(block("SL", "v3"));
+                registry.reload();
+
+                assertThat(secondCalls).hasValue(0);
+            }
+        }
+
+        @Test
+        @DisplayName("onReload(null) and onReloadFailure(null) still reject null listeners")
+        void nullListenersAreRejected() {
+            try (LlmRegistry<Void> registry = LlmRegistry.builder()
+                    .sources(ConfigSource.of("row#1", block("SL", "v1")))
+                    .build()) {
+                assertThatThrownBy(() -> registry.onReload(null))
+                        .isInstanceOf(NullPointerException.class);
+                assertThatThrownBy(() -> registry.onReloadFailure(null))
+                        .isInstanceOf(NullPointerException.class);
+            }
+        }
+
+        @Test
+        @DisplayName("concurrent registration and close across threads never throws and stops calls once closed")
+        void concurrentCloseDuringReloadsIsThreadSafe() throws Exception {
+            MutableSource row = new MutableSource("row#1", block("SL", "v0"));
+            AtomicInteger callsAfterClose = new AtomicInteger();
+            int workers = 4;
+            ExecutorService pool = Executors.newFixedThreadPool(workers);
+            try (LlmRegistry<Void> registry = LlmRegistry.builder().sources(row).build()) {
+                List<ListenerRegistration> registrations = new ArrayList<>();
+                for (int i = 0; i < 20; i++) {
+                    registrations.add(registry.onReload(c -> { }));
+                }
+                CountDownLatch go = new CountDownLatch(1);
+                List<Future<?>> tasks = new ArrayList<>();
+                tasks.add(pool.submit(() -> {
+                    go.await();
+                    for (int i = 1; i <= 20; i++) {
+                        row.store(block("SL", "v" + i));
+                        registry.reload();
+                    }
+                    return null;
+                }));
+                for (int t = 0; t < workers - 1; t++) {
+                    int worker = t;
+                    tasks.add(pool.submit(() -> {
+                        go.await();
+                        for (int i = worker; i < registrations.size(); i += workers - 1) {
+                            registrations.get(i).close();
+                            registrations.get(i).close();
+                        }
+                        return null;
+                    }));
+                }
+                go.countDown();
+                for (Future<?> task : tasks) {
+                    assertThatCode(task::get).doesNotThrowAnyException();
+                }
+
+                // Register one more, close it, and verify no notification leaks afterwards.
+                ListenerRegistration probe = registry.onReload(c -> callsAfterClose.incrementAndGet());
+                probe.close();
+                row.store(block("SL", "final"));
+                registry.reload();
+                assertThat(callsAfterClose).hasValue(0);
+            } finally {
+                pool.shutdownNow();
+                assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+            }
         }
     }
 

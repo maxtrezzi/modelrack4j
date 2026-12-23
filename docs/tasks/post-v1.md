@@ -8130,3 +8130,90 @@ On 2026-12-23, on this branch:
 - `python3 build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems
   found.
 - No live run. The `*ProviderIT` deadline fix is compiled offline; no model was called.
+
+### P67 — API ergonomics for 0.6.0
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p67-api-ergonomics` ·
+**Produced:** [ADR-0071](../adr/0071-a-sealed-common-base-for-library-exceptions.md),
+[ADR-0072](../adr/0072-reload-listeners-unsubscribe-through-a-registration-handle.md)
+**Raised by:** API ergonomics audit for `0.6.0` on 2026-12-23 (all 6 items approved by owner)
+
+#### What changed
+
+1. **Non-throwing lookup and registry/snapshot symmetry (`LlmRegistry`, `LlmSnapshot`).** Added
+   `Optional<LlmBundle<T>> find(String)` to both `LlmSnapshot` and `LlmRegistry` (null-checked;
+   on `LlmRegistry`, a single volatile read of `bundles` avoiding TOCTOU between `contains` and
+   `get`) and `boolean contains(String)` to `LlmRegistry` mirroring `LlmSnapshot.contains`.
+2. **Varargs overloads on `LlmRegistry.Builder`.** Added `configFiles(Path...)` and
+   `sources(ConfigSource...)` delegating to the existing `List` overloads via `List.of(...)`
+   after null-checking the array, rejecting `null` arrays and `null` elements with
+   `NullPointerException`.
+3. **Type-safe `Builder.customPropertiesHandler` and `withoutCustomPropertiesHandler()`.**
+   Changed `customPropertiesHandler(CustomPropertiesHandler<U>)` to reject `null` with
+   `NullPointerException` and return a new `Builder<U>` copying all 7 other builder fields via a
+   private copy constructor (removing the `@SuppressWarnings("unchecked")` aliasing cast on
+   `this` and leaving the original `Builder<T>` unchanged). Added
+   `withoutCustomPropertiesHandler()` returning a new `Builder<Void>` copying all other fields
+   with `customPropertiesHandler = null`.
+4. **Reload listener unsubscription via `ListenerRegistration` ([ADR-0072](../adr/0072-reload-listeners-unsubscribe-through-a-registration-handle.md)).**
+   Added public `ListenerRegistration extends AutoCloseable` with non-throwing `close()`.
+   Changed `LlmRegistry.onReload` and `LlmRegistry.onReloadFailure` to return
+   `ListenerRegistration` backed by a unique internal `Registration` entry (identity equality +
+   `AtomicBoolean`) in each `CopyOnWriteArrayList`, ensuring duplicate `Consumer` registrations
+   stay independent, repeated `close()` is idempotent, closing from inside a reload or failure
+   callback is safe, and closing another registration during a reload skips it immediately.
+5. **Public `LlmConfig.builder()` and `toBuilder()`.** Added `LlmConfig.builder()`,
+   `LlmConfig.toBuilder()`, and `LlmConfig.Builder` with defaults matching
+   `modelrack4j-reference.conf` (`timeout = 60s`, boolean flags `false`, optional fields empty,
+   `customPropertiesText = "{}"`), ergonomic nullable setters for optional fields, and `build()`
+   delegating directly to the canonical record constructor.
+6. **Sealed common base `ModelrackException` ([ADR-0071](../adr/0071-a-sealed-common-base-for-library-exceptions.md), amending [ADR-0053](../adr/0053-a-separate-exception-for-a-layer-that-cannot-be-reached.md)).**
+   Added `public abstract sealed class ModelrackException extends RuntimeException` with
+   package-private constructors permitting `ConfigAccessException`, `ConfigValidationException`,
+   `StaleLayerException`, and `UnknownConfigurationException`. Preserved ADR-0053's disjointness:
+   `ConfigAccessException` and `ConfigValidationException` remain unrelated siblings.
+
+#### Tests added
+
+24 new unit tests in `modelrack4j-core`:
+
+- `LlmRegistryTest` (+6): `NonThrowingLookup` (3 tests: present/absent on registry and
+  snapshot, `null` rejection, reload add/remove with frozen snapshot) and `ExceptionHierarchy`
+  (3 tests: sealed hierarchy and permitted subclasses, `ConfigAccessException`/
+  `ConfigValidationException` sibling disjointness, catching all four real failures as
+  `ModelrackException`).
+- `ConfigSourceTest` (+11): `VarargsOverloads` (4 tests: single/multiple precedence and array
+  mutation isolation for `configFiles(Path...)` and `sources(ConfigSource...)`, empty varargs
+  failing at `build()`, `null` array and `null` element rejection) and `ListenerUnsubscription`
+  (7 tests: closing reload and failure handles including try-with-resources, duplicate `Consumer`
+  isolation and idempotent double `close()`, closing self inside reload and failure callbacks,
+  closing another registration inside a callback skipping it immediately, `null` listener
+  rejection, concurrent multi-threaded close during reloads).
+- `CustomPropertiesTest` (+3): `null` rejection on `customPropertiesHandler`, non-aliasing
+  across intermediate `Builder<Void>` / `Builder<SupportProps>` / `Builder<String>`, and
+  `withoutCustomPropertiesHandler()` preserving all 7 other builder fields (`sources`, `watch`,
+  `debounce`, `notifier`, `chatModelListeners`, `moderationModelListeners`, `keyPolicy`).
+- `LlmConfigTest` (+4): `BuilderApi` (defaults verified equal to `modelrack4j-reference.conf`
+  via `LlmRegistry`, all 14 fields matching canonical constructor, `toBuilder()` round-trip and
+  clearing every optional field with `null`, and full validation delegation to `LlmConfig`).
+
+#### Documentation updated
+
+- `docs/adr/0071-a-sealed-common-base-for-library-exceptions.md`,
+  `docs/adr/0072-reload-listeners-unsubscribe-through-a-registration-handle.md`,
+  `docs/adr/0053-a-separate-exception-for-a-layer-that-cannot-be-reached.md` (`Status:` line
+  only), and `docs/adr/README.md`.
+- `docs/manual/part-2-reference.md`, `CHANGELOG.md`, `AGENTS.md`, `docs/tasks/README.md`, and
+  this entry.
+
+#### Verified
+
+On 2026-12-23, on this branch:
+
+- `mvn clean install` across all 10 modules: BUILD SUCCESS, 480 tests (379 in core, 99 across
+  the 6 provider modules — 13 OpenAI, 15 Anthropic, 15 Gemini, 28 GLM, 15 Ollama, 13 Mistral —
+  and 2 in examples), 0 failures, 0 errors, 0 skipped, **0 `javac` warnings** across all 10
+  modules, **0 new Javadoc warnings**.
+- `python3 build/check-docs.py`: checked 72 ADRs and 88 tracked markdown files, no problems
+  found.
+- No live run. Nothing in this entry calls a model.

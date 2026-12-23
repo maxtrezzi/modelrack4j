@@ -105,7 +105,8 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0050](0050-watch-the-file-layers-whichever-method-supplied-them.md) | Watch the file layers, whichever builder method supplied them | Accepted — the mechanism amended by ADR-0051 |
 | [0051](0051-layer-answers-for-itself-adapted-at-the-boundary.md) | A layer answers for itself, adapted at the boundary | Accepted |
 | [0052](0052-no-version-token-the-expected-text-is-the-token.md) | No version token — the expected text is the token | Accepted |
-| [0053](0053-a-separate-exception-for-a-layer-that-cannot-be-reached.md) | A separate exception for a layer that cannot be reached | Accepted |
+| [0053](0053-a-separate-exception-for-a-layer-that-cannot-be-reached.md) | A separate exception for a layer that cannot be reached | Accepted — common superclass amended by ADR-0071 |
+| [0071](0071-a-sealed-common-base-for-library-exceptions.md) | A sealed common base for library exceptions | Accepted |
 | [0054](0054-the-registry-reports-its-own-layers.md) | The registry reports its own layers | Accepted |
 | [0055](0055-custom-properties-are-carried-as-text.md) | Carry a configuration block's custom properties as text | Accepted — its compatibility consequence amended by ADR-0059 |
 | [0056](0056-an-unknown-key-is-an-error.md) | Reject a key the schema does not know | Accepted |
@@ -137,6 +138,7 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0038](0038-snapshot-gives-callers-the-atomicity-the-swap-already-has.md) | `snapshot()` gives callers the atomicity the swap already had | Accepted |
 | [0029](0029-reload-callbacks-are-quiet-contained-and-not-a-heartbeat.md) | A reload callback means something changed — nothing else | Accepted — failure path amended by ADR-0031 |
 | [0031](0031-a-rejected-reload-is-always-logged.md) | A rejected reload is logged whether or not anyone is listening | Accepted |
+| [0072](0072-reload-listeners-unsubscribe-through-a-registration-handle.md) | Reload listeners unsubscribe through a registration handle | Accepted |
 
 **Process**
 

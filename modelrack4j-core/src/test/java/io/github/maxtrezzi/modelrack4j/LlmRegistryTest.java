@@ -845,6 +845,146 @@ class LlmRegistryTest {
         }
     }
 
+    @Nested
+    @DisplayName("non-throwing lookup and snapshot symmetry")
+    class NonThrowingLookup {
+
+        @Test
+        @DisplayName("find() and contains() agree for present and absent names on registry and snapshot")
+        void findAndContainsForPresentAndAbsent() throws IOException {
+            var registry = registryOf("""
+                    llm { SL { provider = fake-local, api-key = "k", model-name = "m" } }
+                    """);
+            LlmSnapshot<Void> snapshot = registry.snapshot();
+
+            assertThat(registry.contains("SL")).isTrue();
+            assertThat(registry.find("SL")).containsSame(registry.get("SL"));
+            assertThat(registry.contains("NOPE")).isFalse();
+            assertThat(registry.find("NOPE")).isEmpty();
+
+            assertThat(snapshot.contains("SL")).isTrue();
+            assertThat(snapshot.find("SL")).containsSame(snapshot.get("SL"));
+            assertThat(snapshot.contains("NOPE")).isFalse();
+            assertThat(snapshot.find("NOPE")).isEmpty();
+        }
+
+        @Test
+        @DisplayName("find(null) and contains(null) throw NullPointerException on registry and snapshot")
+        void nullNameThrowsNullPointerException() throws IOException {
+            var registry = registryOf("""
+                    llm { SL { provider = fake-local, api-key = "k", model-name = "m" } }
+                    """);
+            LlmSnapshot<Void> snapshot = registry.snapshot();
+
+            assertThatThrownBy(() -> registry.find(null)).isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> registry.contains(null)).isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> snapshot.find(null)).isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> snapshot.contains(null)).isInstanceOf(NullPointerException.class);
+        }
+
+        @Test
+        @DisplayName("find() and contains() track additions and removals across reloads while a held snapshot stays frozen")
+        void findAndContainsReflectReloadsWhileSnapshotStaysFrozen() throws IOException {
+            var registry = registryOf("""
+                    llm { SL { provider = fake-local, api-key = "k", model-name = "m1" } }
+                    """);
+            LlmSnapshot<Void> beforeAdd = registry.snapshot();
+
+            Files.writeString(lastFile, """
+                    llm {
+                      SL { provider = fake-local, api-key = "k", model-name = "m1" }
+                      SH { provider = fake-local, api-key = "k", model-name = "m2" }
+                    }
+                    """, StandardCharsets.UTF_8);
+            assertThat(registry.reload()).isPresent();
+
+            assertThat(registry.contains("SH")).isTrue();
+            assertThat(registry.find("SH")).isPresent()
+                    .get().extracting(b -> b.config().modelName()).isEqualTo("m2");
+            assertThat(beforeAdd.contains("SH")).isFalse();
+            assertThat(beforeAdd.find("SH")).isEmpty();
+
+            LlmSnapshot<Void> beforeRemove = registry.snapshot();
+
+            Files.writeString(lastFile, """
+                    llm { SL { provider = fake-local, api-key = "k", model-name = "m1" } }
+                    """, StandardCharsets.UTF_8);
+            assertThat(registry.reload()).isPresent();
+
+            assertThat(registry.contains("SH")).isFalse();
+            assertThat(registry.find("SH")).isEmpty();
+            assertThat(beforeRemove.contains("SH")).isTrue();
+            assertThat(beforeRemove.find("SH")).isPresent()
+                    .get().extracting(b -> b.config().modelName()).isEqualTo("m2");
+        }
+    }
+
+    @Nested
+    @DisplayName("sealed ModelrackException hierarchy (ADR-0071)")
+    class ExceptionHierarchy {
+
+        @Test
+        @DisplayName("ModelrackException is sealed over the four library exceptions")
+        void sealedOverExactlyFourExceptions() {
+            assertThat(ModelrackException.class.isSealed()).isTrue();
+            assertThat(ModelrackException.class.getPermittedSubclasses())
+                    .containsExactlyInAnyOrder(
+                            ConfigAccessException.class,
+                            ConfigValidationException.class,
+                            StaleLayerException.class,
+                            UnknownConfigurationException.class);
+
+            assertThat(new ConfigAccessException("io")).isInstanceOf(ModelrackException.class);
+            assertThat(new ConfigValidationException("bad")).isInstanceOf(ModelrackException.class);
+            assertThat(new StaleLayerException("layer", "cur")).isInstanceOf(ModelrackException.class);
+            assertThat(new UnknownConfigurationException("SL")).isInstanceOf(ModelrackException.class);
+        }
+
+        @Test
+        @DisplayName("ConfigAccessException and ConfigValidationException remain unrelated siblings (ADR-0053)")
+        void accessAndValidationRemainDisjointSiblings() {
+            assertThat(ConfigValidationException.class.isAssignableFrom(ConfigAccessException.class))
+                    .isFalse();
+            assertThat(ConfigAccessException.class.isAssignableFrom(ConfigValidationException.class))
+                    .isFalse();
+            assertThat(new ConfigAccessException("io"))
+                    .isInstanceOf(ModelrackException.class)
+                    .isNotInstanceOf(ConfigValidationException.class);
+            assertThat(new ConfigValidationException("bad"))
+                    .isInstanceOf(ModelrackException.class)
+                    .isNotInstanceOf(ConfigAccessException.class);
+        }
+
+        @Test
+        @DisplayName("catching ModelrackException handles all four library failures from real operations")
+        void realFailuresAreCaughtAsModelrackException() throws IOException {
+            Path file = dir.resolve("ex-hierarchy.conf");
+            String initial = "llm { SL { provider = fake-local, api-key = \"k\", model-name = \"m\" } }\n";
+            Files.writeString(file, initial, StandardCharsets.UTF_8);
+            WritableConfigSource writable = ConfigSource.ofWritableFile(file);
+
+            assertThatThrownBy(() -> LlmRegistry.builder()
+                    .configFiles(dir.resolve("does-not-exist.conf"))
+                    .build())
+                    .isInstanceOf(ModelrackException.class)
+                    .isInstanceOf(ConfigAccessException.class);
+
+            assertThatThrownBy(() -> registryOf("llm { SL { provider = nope } }"))
+                    .isInstanceOf(ModelrackException.class)
+                    .isInstanceOf(ConfigValidationException.class);
+
+            try (var registry = LlmRegistry.builder().sources(writable).build()) {
+                assertThatThrownBy(() -> registry.get("NOPE"))
+                        .isInstanceOf(ModelrackException.class)
+                        .isInstanceOf(UnknownConfigurationException.class);
+
+                assertThatThrownBy(() -> registry.storeIfUnchanged(writable, "stale", initial))
+                        .isInstanceOf(ModelrackException.class)
+                        .isInstanceOf(StaleLayerException.class);
+            }
+        }
+    }
+
     private int fileCounter;
 
     /** The file {@link #registryOf} wrote last, for a test that edits it and reloads. */

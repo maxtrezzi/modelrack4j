@@ -3,9 +3,12 @@
 What every key means, what every method promises, and what the library does when things go
 wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come back to.
 
-> **One part of this page is ahead of the release.** [Key rules](#key-rules) — `KeyPolicy`,
-> `policyEffects()` and the `KeyRules` example — arrive in `0.6.0`, which is not published yet.
-> They are not in `0.5.0`. Everything else here is.
+> **Parts of this page are ahead of the release.** [Key rules](#key-rules) — `KeyPolicy`,
+> `policyEffects()` and the `KeyRules` example — and the `0.6.0` API additions (`find()`,
+> `LlmRegistry.contains()`, varargs `configFiles(...)` / `sources(...)`,
+> `withoutCustomPropertiesHandler()`, `ListenerRegistration`, `LlmConfig.builder()` /
+> `toBuilder()`, and `ModelrackException`) arrive in `0.6.0`, which is not published yet. They
+> are not in `0.5.0`.
 
 **Contents**
 
@@ -456,20 +459,21 @@ has to assume a property may be a credential, exactly as it does for `api-key`.
 
 ```java
 var registry = LlmRegistry.builder()
-        .configFiles(List.of(path, higherPrecedencePath))   // required, lowest first
-        .watch(true)                                        // default false
-        .debounce(Duration.ofMillis(300))                   // default 300 ms
+        .configFiles(path, higherPrecedencePath)   // required, lowest first
+        .watch(true)                               // default false
+        .debounce(Duration.ofMillis(300))          // default 300 ms
         .build();
 ```
 
 | Method | Contract |
 |---|---|
-| `configFiles(List<Path>)` | The layers, as files, lowest precedence first. At least one. |
-| `sources(List<ConfigSource>)` | The layers, from anywhere: see *[Configuration that is not a file](#configuration-that-is-not-a-file)*. Replaces `configFiles`; the last of the two calls wins. |
+| `configFiles(List<Path>)` / `configFiles(Path...)` | The layers, as files, lowest precedence first. At least one. Rejects a `null` list/array or any `null` element with `NullPointerException`. |
+| `sources(List<ConfigSource>)` / `sources(ConfigSource...)` | The layers, from anywhere: see *[Configuration that is not a file](#configuration-that-is-not-a-file)*. Replaces `configFiles`; the last of the two calls wins. Rejects a `null` list/array or any `null` element with `NullPointerException`. |
 | `watch(boolean)` | Off by default. On, the registry starts one daemon thread and watches the layers that are files, whichever of the two methods above supplied them. Layers that are not files are ignored; at least one must be a file. |
 | `notifier(ChangeNotifier)` | Something of your own that tells the registry when the configuration changed. Cannot be combined with `watch(true)`. |
 | `debounce(Duration)` | How long the files must be quiet before a reload runs. Must be positive. |
-| `customPropertiesHandler(...)` | Turns each block's `custom-properties` into an object of yours, and fixes the registry's type: see *[Values of your own](#values-of-your-own)*. Optional; without it the registry is an `LlmRegistry<Void>`. |
+| `customPropertiesHandler(...)` | Turns each block's `custom-properties` into an object of yours, and fixes the registry's type: see *[Values of your own](#values-of-your-own)*. Rejects `null` with `NullPointerException`, returns a new `Builder<U>` copying all other settings, and leaves the previous builder unchanged. Optional; without it the registry is an `LlmRegistry<Void>`. |
+| `withoutCustomPropertiesHandler()` | Clears any registered `CustomPropertiesHandler` and returns a new `Builder<Void>` copying all other settings, leaving the previous builder unchanged. |
 | `chatModelListeners(...)` | Gives each configuration's chat model and streaming chat model their `ChatModelListener`s: see *[Listeners on the models](#listeners-on-the-models)*. Optional. |
 | `moderationModelListeners(...)` | The same for the moderation model, which takes a `ModerationModelListener`. Optional. |
 | `keyPolicy(KeyPolicy)` | Rules, in code, on what the files may set: see *[Key rules](#key-rules)*. Optional; the default is `KeyPolicy.none()`. |
@@ -482,12 +486,14 @@ var registry = LlmRegistry.builder()
 | Method | Returns |
 |---|---|
 | `get(String name)` | The current bundle. Throws `UnknownConfigurationException` if the name is not configured *now*. The bundle carries the models, `policyEffects()`, and also `customPropertiesText()` and — when a handler was registered — `customProperties()`. |
+| `find(String name)` | `Optional<LlmBundle<T>>` for that name, or empty if it is not configured *now*. Reads the live snapshot once, so there is no race between checking presence and fetching the bundle. |
+| `contains(String name)` | Whether a bundle is bound to that name *now*. Do not guard `get()` with `contains()`: a reload can remove the name between the two calls. Use `find()` instead, or `snapshot()` for several lookups. |
 | `snapshot()` | The current generation, held still, as an `LlmSnapshot`. Every lookup on it belongs to that one generation. |
 | `names()` | The configured names, sorted. |
 | `sources()` | The layers the registry was built from, lowest precedence first, unmodifiable. The list never changes: a reload re-reads the same layers. |
 | `writableSources()` | The layers among those that can be written, in the same order — so you need not keep the reference beside the registry, and need not filter `sources()` yourself. A list rather than one value, because a registry may have any number; almost every application configures one and takes the first. Empty when none is writable. Write it through [`store()`](#storing-a-layer-back), never through its own `write(String)`. |
-| `onReload(Consumer<ReloadChange>)` | Registers a listener for successful reloads. |
-| `onReloadFailure(Consumer<ReloadFailure>)` | Registers a listener for rejected ones. |
+| `onReload(Consumer<ReloadChange>)` | Registers a listener for successful reloads and returns a `ListenerRegistration` (`AutoCloseable`, non-throwing `close()`). Call `close()` to unregister only that registration, or ignore the return value to keep it registered for the lifetime of the registry. |
+| `onReloadFailure(Consumer<ReloadFailure>)` | Registers a listener for rejected reloads and returns a `ListenerRegistration`, with the same unsubscription rules. |
 | `reload()` | Re-reads every layer now. Returns `Optional<ReloadChange>` — empty when nothing changed. Throws if the new configuration is rejected; the old one stays live. |
 | `close()` | Stops the notifier. Idempotent. A closed registry keeps serving its last snapshot. |
 
@@ -925,6 +931,7 @@ var deep = models.get("SH");                // same generation as fast, guarante
 | Method on `LlmSnapshot` | Returns |
 |---|---|
 | `get(String name)` | The bundle for that name in this generation. Throws `UnknownConfigurationException` if this generation has no such name. |
+| `find(String name)` | `Optional<LlmBundle<T>>` for that name in this generation, or empty if absent. |
 | `names()` | The names in this generation, sorted. |
 | `contains(String name)` | Whether this generation has that name, without throwing. |
 
@@ -952,7 +959,10 @@ record LlmConfig(String name, Optional<String> description, String provider,
                  String modelName, Optional<Double> temperature, Duration timeout,
                  boolean logRequests, boolean logResponses, boolean streaming,
                  Optional<MemoryConfig> memory, boolean moderationEnabled,
-                 String customPropertiesText) { }
+                 String customPropertiesText) {
+    static LlmConfig.Builder builder();
+    LlmConfig.Builder toBuilder();
+}
 
 sealed interface MemoryConfig {
     record MessageWindow(int maxMessages) implements MemoryConfig { }
@@ -981,7 +991,14 @@ read. It is the one component of `LlmBundle` that may be null, because `null` is
 empty with no rules. The six-argument constructor of earlier versions is still there, and gives
 an empty list.
 
-`LlmConfig` validates in its compact constructor, so an instance that exists is valid.
+`LlmConfig` validates in its compact constructor, so an instance that exists is valid. For
+`ProviderFactory` tests and programmatic construction, `LlmConfig.builder()` starts from the
+defaults in `modelrack4j-reference.conf` (`timeout = 60s`, boolean flags `false`, optional
+values empty, `customPropertiesText = "{}"`), and `toBuilder()` copies an existing `LlmConfig`
+so you can change selected fields without repeating all 14 components. Passing `null` to any
+optional setter (`description`, `apiKey`, `baseUrl`, `temperature`, `memory`) clears that value
+back to empty, and `build()` delegates to the record constructor so every validation check runs
+identically.
 `MemoryConfig` is sealed with a record per variant rather than one record carrying unused
 fields — `max-messages` and `max-tokens` cannot both be set, because no type has both.
 
@@ -1004,11 +1021,18 @@ is how a reload decides what changed. Every component participates, including `d
 
 | Exception | When |
 |---|---|
-| `ConfigValidationException` | A block is malformed, a value is out of range, a substitution is unresolved, a `reject` [key rule](#key-rules) forbids a key, or a provider rejects its configuration. It says something about the text, with one exception: when the message says `set by key rule` or `removed by key rule`, the cause is a rule in your code, and the text may be correct. Unchecked. |
-| `ConfigAccessException` | A layer cannot be reached: a file that is missing or unreadable, a directory that cannot be written, a full disk, a database that is down. Nothing is wrong with the configuration — it could not be read or stored. **Not** a subclass of `ConfigValidationException`. Unchecked. |
-| `UnknownConfigurationException` | `get()` on a name that is not in the current snapshot. |
-| `UncheckedIOException` | Watching was requested and a directory cannot be watched. |
-| `StaleLayerException` | `storeIfUnchanged()` on a layer that no longer holds the text the change was based on. Carries that layer's current text, to apply the change to instead. Unchecked. |
+| `ConfigValidationException` | A block is malformed, a value is out of range, a substitution is unresolved, a `reject` [key rule](#key-rules) forbids a key, or a provider rejects its configuration. It says something about the text, with one exception: when the message says `set by key rule` or `removed by key rule`, the cause is a rule in your code, and the text may be correct. Extends `ModelrackException`. |
+| `ConfigAccessException` | A layer cannot be reached: a file that is missing or unreadable, a directory that cannot be written, a full disk, a database that is down. Nothing is wrong with the configuration — it could not be read or stored. **Not** a subclass of `ConfigValidationException`. Extends `ModelrackException`. |
+| `UnknownConfigurationException` | `get()` on a name that is not in the current snapshot. Extends `ModelrackException`. |
+| `StaleLayerException` | `storeIfUnchanged()` on a layer that no longer holds the text the change was based on. Carries that layer's current text, to apply the change to instead. Extends `ModelrackException`. |
+| `UncheckedIOException` | Watching was requested and a directory cannot be watched. JDK type. |
+
+The four library-defined exceptions all extend the sealed unchecked base class
+`ModelrackException` ([ADR-0071](../adr/0071-a-sealed-common-base-for-library-exceptions.md)),
+which permits only those four types. Catch `ModelrackException` when you want one boundary over
+every failure this library defines, or match exhaustively over its four permitted subtypes.
+`ConfigAccessException` and `ConfigValidationException` remain unrelated siblings beneath it:
+catching one still never catches the other.
 
 Those five are the exceptions this library throws, and they arrive identically whichever
 provider a block names. Four of them are its own types; `UncheckedIOException` is the JDK's. **Everything a model call throws belongs to the provider instead**, and those types are
@@ -1458,8 +1482,9 @@ the key and signs a token with the halves before any call. OpenAI refuses a bloc
   call to `reload()`, so the registry holds a lock while it reloads. Two reloads at once would
   both read the same old snapshot, both build, and the later one would quietly throw the
   earlier one away after its listeners had already announced it.
-- **`get()`, `snapshot()` and `names()` are safe from any thread**, during a reload included,
-  and never take that lock. A reader either sees the whole old snapshot or the whole new one.
+- **`get()`, `find()`, `contains()`, `snapshot()` and `names()` are safe from any thread**,
+  during a reload included, and never take that lock. A reader either sees the whole old
+  snapshot or the whole new one.
 - **Reload listeners — `onReload` and `onReloadFailure` — run on the thread that caused the
   reload**: the watcher thread, or the caller of `reload()`. Long work in a listener delays
   the next reload; hand it off to your own executor if it is not quick. A listener must not
@@ -1476,20 +1501,26 @@ the key and signs a token with the halves before any call. OpenAI refuses a bloc
   `store()` and `storeIfUnchanged()` are serialised against reloads and against each other,
   and a slow `WritableConfigSource.write` — a database that is not answering — delays the
   next reload for as long as it runs. Readers are unaffected: they never take that lock.
-- **Reload listeners may be registered at any time, from any thread.** The registration lists
-  are copy-on-write, so adding one during a reload is safe and does not block it. Model
-  listeners are different: they are fixed at `build()`.
+- **Reload listeners may be registered and unregistered at any time, from any thread.** The
+  registration lists are copy-on-write, so adding a listener or calling
+  `ListenerRegistration.close()` during a reload — including from inside a listener itself —
+  is safe and does not block it
+  ([ADR-0072](../adr/0072-reload-listeners-unsubscribe-through-a-registration-handle.md)).
+  `ListenerRegistration.close()` is idempotent and removes only that registration, even if the
+  same consumer was registered twice. Model listeners are different: they are fixed at
+  `build()`.
 - **Registering a reload listener does not replay anything.** It is called on the next reload, never
   for one that already happened; the current state is `get()`, not a callback.
 - **`close()` does not wait for a reload another thread is running.** That reload finishes
   on its own and its listeners run, so a listener can still be called after `close()` has
   returned. If your application must not be called back after closing, check for that in the
   listener itself.
-- **Do not call `close()` from a reload listener.** The listener runs inside the reload, which
-  holds the reload lock, and closing waits for the notifier's own thread — which may be
-  waiting for that same lock. With `FileChangeNotifier` the call returns after its five-second
-  timeout instead of at once; a notifier of your own that waits without a timeout never
-  returns at all. Close the registry from the code that owns it.
+- **Do not call `LlmRegistry.close()` from a reload listener.** The listener runs inside the
+  reload, which holds the reload lock, and closing the registry waits for the notifier's own
+  thread — which may be waiting for that same lock. With `FileChangeNotifier` the call returns
+  after its five-second timeout instead of at once; a notifier of your own that waits without a
+  timeout never returns at all. Close the registry from the code that owns it. (Closing a
+  `ListenerRegistration` from inside a listener is safe.)
 - **Bundles are never closed by the library**, including superseded ones.
 
 ---

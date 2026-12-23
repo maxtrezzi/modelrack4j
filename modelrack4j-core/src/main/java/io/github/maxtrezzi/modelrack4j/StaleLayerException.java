@@ -49,7 +49,7 @@ import java.util.Objects;
  * validation failures wants to report them to a person, and a lost race is something the
  * program can handle by itself.
  */
-public final class StaleLayerException extends RuntimeException {
+public final class StaleLayerException extends ModelrackException {
 
     private static final long serialVersionUID = 1L;
 

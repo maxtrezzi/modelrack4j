@@ -263,8 +263,8 @@ class ModelListenersTest {
     @Test
     @DisplayName("listeners registered before the custom-properties handler are kept")
     void listenersSurviveTheHandlerRetyping() throws IOException {
-        // customPropertiesHandler changes the builder's type by casting this. A new Builder
-        // there would drop every field already set, the listeners among them.
+        // customPropertiesHandler returns a new Builder<U> copying every field already set;
+        // forgetting to copy chatModelListeners there would drop the listeners registered above.
         List<String> seen = Collections.synchronizedList(new ArrayList<>());
 
         try (LlmRegistry<String> registry = LlmRegistry.builder()
