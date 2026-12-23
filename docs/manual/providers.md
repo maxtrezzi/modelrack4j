@@ -15,7 +15,7 @@ Every row says one of three things:
 
 | Level | What it means | Who stands behind it |
 |---|---|---|
-| **Module** | A `modelrack4j-provider-*` module of its own, with an integration test against the real service | This project, at every release |
+| **Module** | A `modelrack4j-provider-*` module of its own, with an integration test against the real service | This project, on the date shown |
 | **Tested** | Through `openai` or `anthropic` with a `base-url`. One chat call and one streaming call were made by hand against the real service, on the date shown | This project, on that date |
 | **Declared** | Through `openai` or `anthropic` with a `base-url`. The vendor says it is compatible; nobody here has run it | The vendor |
 

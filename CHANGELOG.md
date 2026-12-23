@@ -154,6 +154,18 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   `text=***`. Versions `0.1.0` to `0.5.0` are affected. The library itself never logs this text;
   if your application prints one of these objects, check its logs.
 
+### Documentation and examples
+
+- **Moderation with a streaming AiService: the pages were wrong.** They said that moderation does
+  not run on the `AiServices` streaming path. With LangChain4j `1.25.0`, a method marked `@Moderate`
+  does send the user's text to the moderation model, and LangChain4j then ignores the answer, so a
+  flagged message is still answered. If you rely on moderation there, ask
+  `bundle.moderationModel()` yourself before you send the message; the reference has the code, under
+  [Providers](docs/manual/part-2-reference.md#providers).
+- **A rejected `store()` was described as a rejected reload.** It calls no `onReloadFailure` listener
+  and logs no `WARN`: it throws. The code has not changed.
+- **`SECURITY.md`** says how to report a vulnerability.
+
 ## [0.5.0] — 2026-12-20
 
 ### Changed

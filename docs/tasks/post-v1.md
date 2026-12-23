@@ -8361,6 +8361,45 @@ each was reproduced by running code before it was fixed.
 **ADR-0049 repeats the RFC 7518 sentence and stays as it is**, because an accepted ADR's body is
 frozen. The threshold it decides is right: 15 bytes are refused by the provider and 16 pass.
 
+#### The user documentation, checked against the code
+
+The owner then asked for an assessment of the documentation, and for its findings to be corrected on
+this branch. The README, the manual, the catalogue, `CONTRIBUTING.md` and the CHANGELOG were read end
+to end; every `hocon` block was loaded through the library, every complete Java snippet compiled, and
+the offline tutorial steps run. Those agreed with the pages. What did not was prose:
+
+- **Moderation on the `AiServices` streaming path does run.** The README and the reference said it
+  does not, on the strength of upstream issue #2779. A probe on `1.25.0`, with a streaming model and a
+  moderation model of its own and a method marked `@Moderate`: `moderate` is called once, the flagged
+  answer is ignored, and the reply completes; the blocking path throws `ModerationException`. So the
+  user's text is sent, which the old sentence denied. Upstream closed the issue as *not planned* on
+  2026-03-06. `milestones.md` (M2) keeps the old wording, as the record of that day.
+- **A rejected `store()` neither logs nor calls `onReloadFailure`.** The README's logging section and
+  the reference's reload guarantees said or implied that it does both. The Javadoc was right.
+- **The tutorial's Jackson line failed as written**: its record has no `@JsonProperty`, so
+  `prompt-id` is an `UnrecognizedPropertyException`.
+- **The notes on what `0.5.0` lacks were incomplete**, and this branch had made the README's one
+  false. The one that mattered said that `ConfigSource.of(...)` hides its text, which `0.5.0` prints.
+  **At the release of `0.6.0`, remove these notes**: the README's status box, the tutorial's box under
+  *Key rules*, and the reference's box at the top. The sentence about `0.5.0` beside
+  `LlmConfig.toString()` stays.
+- **The catalogue promised a live test "at every release"** for a provider module, and GLM's was not
+  run for `0.5.0` (P61). It now says "on the date shown".
+- Two wrong counts in the reference, and a sentence saying that five exception types were all the
+  library throws, on a page that names three JDK ones.
+
+Added: `SECURITY.md`; the reference's contents table now reaches *Key rules*, *Storing a layer back*
+and the other sections it left out; the factory methods of `ConfigSource` in one table; the watcher's
+two limits in the README and in *Troubleshooting*; links to the Javadoc on javadoc.io. Nine table
+cells of the reference held more than 60 words, and now none does. Notes meant for whoever maintains
+the code, and links to `P6` and `P58`, left the user pages.
+
+**Not done, and each its own item if the owner wants it:** a shorter README (about 7,500 words, of
+which 23% stand word for word in the reference, counted in runs of seven words or more), and a page
+on testing an application without calling a provider. **Private vulnerability reporting is off in the
+repository's settings**, read on 2026-12-23, so `SECURITY.md` gives a second way that works without
+it.
+
 #### Verified
 
 On 2026-12-23 (Temurin 25.0.3, Maven 3.9.16, AMD Ryzen 7 7840HS, Pop!_OS 24.04):
