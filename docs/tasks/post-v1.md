@@ -8472,3 +8472,63 @@ On 2026-12-23:
   works.
 - The parser setting in the CHANGELOG, on `0.13.0`: a token of 6,623 characters holding 5,000,000 is
   read by a default parser and refused after `zip().clear()`; an uncompressed one is read by both.
+
+---
+
+### P71 — 0.6.0: the pre-release check and the release
+
+**Status:** In progress — checked and versioned; not published · **Branch:** `release/0.6.0` · no ADR ·
+**Raised by:** the owner on 2026-12-23
+
+`0.6.0` carries P63 to P70. It is a minor and not `0.5.1` because it adds API (key rules, `find`,
+`LlmConfig.builder()`) and breaks some: the CHANGELOG marks three changes as breaking.
+
+#### What the check changed
+
+- **The CHANGELOG did not say that `LlmBundle`'s seventh component breaks record patterns.** The old
+  constructor is kept, so the entry read as compatible. A six-part pattern on `LlmBundle`, possible in
+  an application on Java 21 or later, compiles against `0.5.0` and not against this version: *"incorrect
+  number of nested patterns"*. The entry now says so, with the migration.
+- **The note on the JJWT advisory listed the releases up to `0.5.0`.** `0.6.0` brings `jjwt-impl`
+  `0.13.0` too, so it now names itself.
+
+#### Verified
+
+On 2026-12-23, Temurin 25.0.3, Maven 3.9.16:
+
+- `mvn -Prelease -Dgpg.skip=true clean verify` at `0.6.0`: BUILD SUCCESS in the ten projects, **525
+  tests**, no Javadoc or compiler warning. Every module but the BOM has its jar, sources and Javadoc,
+  every entry dated `2026-12-23 00:00`, `NOTICE` in each jar, and the `META-INF/services` entry in the
+  six providers. `verify` and not `install`, so that no unsigned `0.6.0` enters `~/.m2`.
+- **The public API of core**, `javap -public` over the published `0.5.0` jar and this build: apart from
+  additions, only `onReload` and `onReloadFailure` (now returning `ListenerRegistration`) and the
+  superclass of the four exceptions changed. A class compiled against `0.5.0` that calls `onReload`
+  fails with `NoSuchMethodError`, as the CHANGELOG says.
+- **The six provider jars of `0.5.0`, from Central, work with this core**: loaded by `ServiceLoader`,
+  they build one block each, with moderation on for OpenAI.
+- `run-atomic.sh`, `run-database.sh`, `run-properties.sh` and `run-rules.sh`: exit 0.
+- `build/osv-scan.sh`: exit 0, 36 packages, the recorded JJWT finding filtered.
+  `python3 build/check-docs.py`: no problems.
+- LangChain4j `1.25.0` and `1.25.0-beta35` are still the latest. Typesafe Config `1.4.10` came out on
+  2026-11-06 and is not taken here: it changes the parser (it refuses text after an array or an
+  object), so it needs an item of its own.
+
+**Not run: `-Pintegration`.** It passed on 2026-12-20 for five of the six providers, GLM's account
+having no tokens (P61). Since then no provider's `src/main`, no model name and no LangChain4j version
+has changed.
+
+#### Still to do
+
+1. Merge `release/0.6.0` into `dev`.
+2. `release/0.6.0-main` from `dev` with `git merge -s ours origin/main`, and its pull request to `main`,
+   squashed (ADR-0067).
+3. From `main`: the dry run, `build/check-release-bundle.sh`, then `mvn -Prelease clean deploy` with the
+   second signing key and without `-B`. The owner presses Publish.
+4. Check Maven Central, then the tag `v0.6.0` and the GitHub release, which carries the JJWT note
+   (ADR-0068).
+5. The six dependency snippets, the README's status line, the reference's current release and
+   `AGENTS.md`'s Project state move to `0.6.0`; the three "ahead of the release" boxes go away (P69).
+6. `dev` returns to a snapshot.
+
+If the publish does not happen on 2026-12-23, the date moves first, in the CHANGELOG heading and in
+`project.build.outputTimestamp`: after the publish neither the jars nor their dates can change.
