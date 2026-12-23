@@ -400,7 +400,7 @@ class KeyPolicyTest {
                     .forAll(ConfigKey.TIMEOUT, KeyRule.force(Duration.ofDays(365_000))).build(),
                     block("SL", "m", "")))
                     .isInstanceOf(ConfigValidationException.class)
-                    .hasMessageContaining("timeout is out of range")
+                    .hasMessageContaining("llm.SL.timeout is out of range")
                     .hasMessageContaining("key rule #1");
             assertThatThrownBy(() -> registry(KeyPolicy.builder()
                     .forAll(ConfigKey.BASE_URL, KeyRule.force("   ")).build(),
@@ -789,7 +789,12 @@ class KeyPolicyTest {
                     + " temperature = 0.5, timeout = 61s, streaming = false,"
                     + " base-url = \"http://y\","
                     + " memory { type = message-window, max-messages = 6 }");
-            assertThat(warnings(applied)).hasSize(5);
+            List<String> lines = warnings(applied);
+            assertThat(lines).hasSize(5);
+            assertThat(lines.get(1))
+                    .contains("llm.SL.timeout = \"61s\"")
+                    .contains("is replaced with PT1M")
+                    .doesNotContain("ns");
         }
 
         @Test
@@ -924,6 +929,7 @@ class KeyPolicyTest {
                     .build();
             try (LlmRegistry<Void> registry =
                     over(policy, file(block("SL", "m", "temperature = 0.7")))) {
+                assertThat(registry.names()).containsExactly("SL");
                 assertThat(lines()).extracting(RecordingLogs.Line::level).containsExactly(
                         org.slf4j.event.Level.WARN, org.slf4j.event.Level.DEBUG);
                 assertThat(lines().get(0).text()).contains("llm.SL.temperature is set");
@@ -1182,6 +1188,7 @@ class KeyPolicyTest {
                     .keyPolicy(KeyPolicy.builder().forAll(
                             ConfigKey.MODERATION_ENABLED, KeyRule.ignore()).build())
                     .build()) {
+                assertThat(registry.names()).containsExactly("SL");
                 assertThat(RecordingLogs.of(KeyPolicy.class)).singleElement()
                         .extracting(RecordingLogs.Line::text).asString()
                         .contains("is set (" + f + ": 6)");

@@ -31,9 +31,10 @@ import java.util.function.Supplier;
  * One named configuration block, parsed and validated.
  *
  * <p>This is an immutable record, and that is load-bearing rather than stylistic: reload
- * detects per-name changes by record equality, so two blocks that parse to equal values are
- * the same configuration and their bundle is carried over rather than rebuilt. Every
- * component therefore has value equality.
+ * detects per-name changes by record equality on this type and on
+ * {@link LlmBundle#policyEffects()}, so two blocks that parse to equal values with the same
+ * key-rule effects keep their bundle rather than rebuilding it. Every component therefore has
+ * value equality.
  *
  * <p>Validation happens in the compact constructor, so an instance that exists is valid.
  * Capability checks that depend on the provider — whether it can moderate, how it counts

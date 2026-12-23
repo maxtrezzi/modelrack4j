@@ -16,7 +16,8 @@ will not be held back for a major bump until the API settles at `1.0.0`.
 - **Key rules: an application can say, in code, what its configuration files may set.**
   `LlmRegistry.Builder.keyPolicy(KeyPolicy)` takes an ordered list of rules. Each rule has a
   scope (every block, a provider, a block name, or a glob on `model-name`), a key, and one of
-  four actions: `reject()`, `ignore()`, `force(value)` or `defaultTo(value)` (ADR-0069):
+  four actions: `reject()`, `ignore()`, `force(value)` or `defaultTo(value)`
+  ([ADR-0069](docs/adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md)):
 
   ```java
   var registry = LlmRegistry.builder()
@@ -36,8 +37,9 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   goes through the same validation as a written one. What the rules changed is on the bundle,
   in `policyEffects()`, as `IGNORED`, `FORCED` or `DEFAULTED`, without the value. An edit that a
   rule overrides is logged at `WARN`, also when a reload changes nothing because of it
-  (ADR-0070). The values of `api-key` and `memory` are never printed, and user-info in `base-url`
-  is hidden. Without a policy, the rules change nothing.
+  ([ADR-0070](docs/adr/0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md)). The
+  values of `api-key` and `memory` are never printed, and user-info in `base-url` is hidden.
+  Without a policy, the rules change nothing.
 
 - **An eighth example, `KeyRules`** (`./run-rules.sh`), free: all four actions on two blocks,
   the effects on each bundle, and an edit that breaks a rule refused by the reload while the

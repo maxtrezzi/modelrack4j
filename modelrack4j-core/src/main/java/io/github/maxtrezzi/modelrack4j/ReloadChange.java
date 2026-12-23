@@ -31,7 +31,8 @@ import java.util.TreeSet;
  * sets; they are never delivered independently.
  *
  * <p>The sets are disjoint, sorted, and unmodifiable. A reload that resolves to the same
- * configuration produces no change object at all, because nothing is swapped.
+ * configurations and key-rule effects produces no change object at all, because nothing is
+ * swapped.
  *
  * @param updated names present before and after, whose configuration differs, or whose key
  *     rules changed something different ({@link LlmBundle#policyEffects()})

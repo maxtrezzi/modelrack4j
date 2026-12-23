@@ -351,13 +351,13 @@ public final class KeyPolicy {
             }
             case FORCE -> {
                 V value = rule.rule().value().orElseThrow();
-                ConfigValue forced = key.toHocon(value, rule.origin());
+                ConfigValue forced = key.toHocon(where, value, rule.origin());
                 effects.add(new PolicyEffect(key, PolicyEffect.Effect.FORCED));
                 appliedRules.add(rule);
                 if (set != null && !sameValue(source.name(), raw, key, value)) {
                     messages.add(new Message(Level.WARN, key, set, where
-                            + replaced(source.originOf(key.path()), key, set, forced) + " by "
-                            + rule.origin() + "."));
+                            + replaced(source.originOf(key.path()), key, set, value, forced)
+                            + " by " + rule.origin() + "."));
                 }
                 return block.withValue(key.path(), forced);
             }
@@ -370,19 +370,22 @@ public final class KeyPolicy {
                 appliedRules.add(rule);
                 messages.add(new Message(Level.DEBUG, key, null, where + " is not set, and is"
                         + " given a value by " + rule.origin() + "."));
-                return block.withValue(key.path(), key.toHocon(value, rule.origin()));
+                return block.withValue(key.path(), key.toHocon(where, value, rule.origin()));
             }
         }
         throw new IllegalStateException("Unhandled action: " + rule.rule().action());
     }
 
-    private static String replaced(
-            String origin, ConfigKey<?> key, ConfigValue set, ConfigValue forced) {
+    private static String replaced(String origin, ConfigKey<?> key, ConfigValue set,
+            Object forcedValue, ConfigValue forced) {
         if (key.secret()) {
             return " is set (" + origin + ") and is replaced";
         }
+        String replacement = forcedValue instanceof Duration
+                ? forcedValue.toString()
+                : renderValue(key, forced);
         return " = " + renderValue(key, set) + " (" + origin + ") is replaced with "
-                + renderValue(key, forced);
+                + replacement;
     }
 
     private static String renderValue(ConfigKey<?> key, ConfigValue value) {

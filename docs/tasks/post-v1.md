@@ -7774,6 +7774,19 @@ ADR-0069 is `Accepted` with these answers, and ADR-0006's status line names the 
   - **A misspelled scope does nothing, in silence**, for example `forProvider("opnai", ...)`. It
     stays that way, because a reload may add the block later, and the manual now says so.
 
+- **Third review, 2026-12-23:**
+  - **`docs/manual/README.md` still said "four of the seven are free"** and omitted `KeyRules`;
+    updated to five of the eight.
+  - **Two `javac` unused-resource warnings** in `KeyPolicyTest` (`buildWritesTheLines` and
+    `aNestedKeyAndAWarningAreFoundTheSameWay`) cleared so core compiles with zero warnings.
+  - **Stale pre-ADR-0069 diff wording** updated in `LlmConfig` and `ReloadChange` Javadoc and in
+    `docs/manual/part-2-reference.md` (*Records*, *Exceptions*, and *Troubleshooting* for forced
+    secret keys); ADR-0069 and ADR-0070 citations linked in `CHANGELOG.md` and
+    `part-2-reference.md`.
+  - **Forced `timeout` formatting and overflow path:** `KeyPolicy.replaced` now prints a forced
+    `Duration` with `Duration.toString()` (e.g. `PT1M`) instead of nanoseconds, and
+    `ConfigKey.durationValue` includes `llm.<name>.timeout` when `toNanos()` overflows.
+
 #### Mutation tests, 2026-12-21 and 2026-12-23
 
 PIT on the new and changed classes with the module's own configuration and `-DtargetClasses`
@@ -7795,16 +7808,28 @@ narrowed to them:
     `toLog` is populated are tested; delivery to a binding is SLF4J's part.
   - `BlockScope.hashCode`, `KeyRule.hashCode` and `KeyPolicy.hashCode` returning `0`: legal
     hashes; equality is tested for all three.
-- **2026-12-23, after the second review (the nine classes, plus `LlmRegistry*`, `ConfigLoader*` and
-  `ConfigValidationException*`):** **351 mutants, 347 killed, 0 without coverage.** The four
-  survivors are the three `hashCode` above and `Optional.empty()` replaced by itself in
-  `LlmRegistry.reload`, an equivalent mutant. The two that wrote to SLF4J are killed now. The run
-  before this one had a fifth survivor that was a real gap: nothing tested a provider's refusal of
-  a block named like a key.
+- **2026-12-23, after the second and third reviews (the nine classes, plus `LlmRegistry*`,
+  `ConfigLoader*` and `ConfigValidationException*`):** **351 mutants, 347 killed (99%), 0 without
+  coverage.** The four survivors are the three `hashCode` above and `Optional.empty()` replaced by
+  itself in `LlmRegistry.reload`, an equivalent mutant. The two that wrote to SLF4J are killed now,
+  and the new `Duration` branch in `KeyPolicy.replaced` is killed by
+  `KeyPolicyTest.Messages.eachTypedComparisonNoticesADifference`. The run before the second review
+  had a fifth survivor that was a real gap: nothing tested a provider's refusal of a block named
+  like a key.
 
 #### Verified
 
-On 2026-12-23, on this branch, after the second review:
+On 2026-12-23, on this branch, after the third review:
+
+- `mvn clean verify` from the root (non-root user): BUILD SUCCESS across all 10 modules, 419 tests,
+  0 failures, 0 skipped, 0 compiler warnings in core. Core runs 328 tests, of which 57 are in
+  `KeyPolicyTest` and 45 in `LlmConfigTest`.
+- PIT on the 12 new/changed classes: 351 mutants, 347 killed (99%), 0 uncovered.
+- `./run-rules.sh` and `mvn -pl modelrack4j-examples exec:java` without `-q` ran and printed all
+  four steps and the three `WARN` lines as expected.
+- `build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems found.
+
+Before it, after the second review:
 
 - `mvn clean verify` from the root: BUILD SUCCESS across all 10 modules, 419 tests, 0 failures. Two
   were skipped, because the run was made as `root`, which ignores the file permissions they rely

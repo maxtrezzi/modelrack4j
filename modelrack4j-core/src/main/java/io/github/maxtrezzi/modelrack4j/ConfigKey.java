@@ -89,10 +89,19 @@ public final class ConfigKey<V> {
     private final String path;
     private final Class<V> type;
     private final boolean secret;
-    private final BiFunction<V, String, ConfigValue> toHocon;
+    private final ToHocon<V> toHocon;
+
+    @FunctionalInterface
+    private interface ToHocon<V> {
+        ConfigValue convert(String where, V value, String origin);
+    }
 
     private ConfigKey(String path, Class<V> type, boolean secret,
             BiFunction<V, String, ConfigValue> toHocon) {
+        this(path, type, secret, (where, value, origin) -> toHocon.apply(value, origin));
+    }
+
+    private ConfigKey(String path, Class<V> type, boolean secret, ToHocon<V> toHocon) {
         this.path = path;
         this.type = type;
         this.secret = secret;
@@ -138,21 +147,22 @@ public final class ConfigKey<V> {
     /**
      * Converts a rule value to the HOCON value the configuration file would hold.
      *
+     * @param where the block-qualified path, such as {@code llm.SL.timeout}, for overflow errors
      * @param value the rule value
      * @param origin where the value comes from, for the messages of a later validation
      * @return the HOCON value
      */
-    ConfigValue toHocon(V value, String origin) {
-        return toHocon.apply(Objects.requireNonNull(value, "value"), origin);
+    ConfigValue toHocon(String where, V value, String origin) {
+        return toHocon.convert(where, Objects.requireNonNull(value, "value"), origin);
     }
 
-    private static ConfigValue durationValue(Duration value, String origin) {
+    private static ConfigValue durationValue(String where, Duration value, String origin) {
         try {
             return ConfigValueFactory.fromAnyRef(value.toNanos() + "ns", origin);
         } catch (ArithmeticException overflow) {
             // Typesafe Config's getDuration() returns Duration.ofNanos(long), so a duration
             // that overflows long nanoseconds cannot be represented as a HOCON duration.
-            throw new ConfigValidationException("timeout is out of range (" + origin + "): "
+            throw new ConfigValidationException(where + " is out of range (" + origin + "): "
                     + value, overflow);
         }
     }

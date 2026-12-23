@@ -537,7 +537,8 @@ What is guaranteed:
 ### Key rules
 
 An application can say, in code, what its configuration files may not set, and what to use when
-they are silent. The rules are given to the builder, so a file cannot change them (ADR-0069):
+they are silent. The rules are given to the builder, so a file cannot change them
+([ADR-0069](../adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md)):
 
 ```java
 KeyPolicy policy = KeyPolicy.builder()
@@ -991,14 +992,14 @@ cases apart. `baseUrl` is printed, with one part hidden: in an address such as
 `https://user:secret@gateway.example`, the part before `@` is a credential too, and it is
 printed as `***`.
 
-Value equality on `LlmConfig` is load-bearing: it is how a reload decides what changed. Every
-component participates, including `description`.
+Value equality on `LlmConfig` — together with `LlmBundle.policyEffects()` — is load-bearing: it
+is how a reload decides what changed. Every component participates, including `description`.
 
 ### Exceptions
 
 | Exception | When |
 |---|---|
-| `ConfigValidationException` | A block is malformed, a value is out of range, a substitution is unresolved, or a provider rejects its configuration. Always something about the text. Unchecked. |
+| `ConfigValidationException` | A block is malformed, a value is out of range, a substitution is unresolved, a `reject` [key rule](#key-rules) forbids a key, or a provider rejects its configuration. Always something about the text. Unchecked. |
 | `ConfigAccessException` | A layer cannot be reached: a file that is missing or unreadable, a directory that cannot be written, a full disk, a database that is down. Nothing is wrong with the configuration — it could not be read or stored. **Not** a subclass of `ConfigValidationException`. Unchecked. |
 | `UnknownConfigurationException` | `get()` on a name that is not in the current snapshot. |
 | `UncheckedIOException` | Watching was requested and a directory cannot be watched. |
@@ -1567,7 +1568,7 @@ Deliberate and permanent:
 | `is not shaped like a GLM key` | `api-key` on GLM is not `id.secret`, or its secret half is under 16 bytes | GLM signs a token with the two halves instead of sending the key, so a wrong shape fails before any call. Copy the key again in full. |
 | `` `temperature` is deprecated for this model `` | A non-default `temperature` on a model that rejects one, such as `claude-sonnet-5` | Remove the key. The model then uses its own sampling settings. To catch it at load time next time, add `forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())`: see *[Key rules](#key-rules)*. |
 | `` llm.SL.temperature is set (…), but key rule #1 … forbids it `` | A `reject` [key rule](#key-rules) of your application covers a key the file sets | Remove the key from the file. The rule is in your code, not in a file, so it cannot be turned off from the configuration. |
-| An edit changes nothing, and the log says `is replaced with … by key rule #1` or `is ignored by key rule #1` | A `force` or `ignore` [key rule](#key-rules) of your application decides that key | Nothing to correct in the file. If the value has to change, change the rule in the code. |
+| An edit changes nothing, and the log says `is replaced … by key rule #1` or `is ignored by key rule #1` | A `force` or `ignore` [key rule](#key-rules) of your application decides that key | Nothing to correct in the file. If the value has to change, change the rule in the code. |
 | `` Key rule #2 (…) can never apply `` | An earlier rule on the same key covers every block, or has the same scope | Move the narrower rule before the wider one, or remove it. |
 | `UnknownConfigurationException` at runtime | The name was removed from the configuration while running | Catch it and re-read `names()`, or keep the block. The exception's `configurationName()` gives the name that was asked for. |
 | `watch(true) watches configuration files, and none of these layers is one` | `watch(true)` where no layer is a file — every one is a database row, or your own `ConfigSource` | There is nothing the library can watch. Call `reload()` when the configuration changes, or pass a `ChangeNotifier`. One file layer among the others is enough to watch that file. |
