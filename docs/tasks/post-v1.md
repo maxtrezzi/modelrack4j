@@ -8396,9 +8396,11 @@ the code, and links to `P6` and `P58`, left the user pages.
 
 **Not done, and each its own item if the owner wants it:** a shorter README (about 7,500 words, of
 which 23% stand word for word in the reference, counted in runs of seven words or more), and a page
-on testing an application without calling a provider. **Private vulnerability reporting is off in the
-repository's settings**, read on 2026-12-23, so `SECURITY.md` gives a second way that works without
-it.
+on testing an application without calling a provider.
+
+**`SECURITY.md` relies on a repository setting**, *Private vulnerability reporting*, which the owner
+turned on on 2026-12-23. With it off, the link in that page leads nowhere. To read it:
+`gh api repos/maxtrezzi/modelrack4j/private-vulnerability-reporting`.
 
 #### Verified
 

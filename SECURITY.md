@@ -4,13 +4,11 @@
 
 **Please do not describe a vulnerability in a public issue, pull request or discussion.**
 
-1. If the [Security tab](https://github.com/maxtrezzi/modelrack4j/security) of this repository
-   shows a **Report a vulnerability** button, use it. The report is private.
-2. If it does not, [open an issue](https://github.com/maxtrezzi/modelrack4j/issues) that says only
-   that you want to report a vulnerability, with no detail. The maintainer then opens a private
-   advisory on GitHub and invites you to it.
+Use [Report a vulnerability](https://github.com/maxtrezzi/modelrack4j/security/advisories/new)
+instead, which is also a button in the repository's *Security* tab. You need a GitHub account, and
+only you and the maintainer can read the report.
 
-In the private report, these help most: the version of modelrack4j, the provider modules you use, a
+These help most: the version of modelrack4j, the provider modules you use, a
 configuration or a few lines of code that show the problem, and what an attacker gains. **Replace
 every API key with a false one.**
 
