@@ -31,9 +31,10 @@ import java.util.function.Supplier;
  * One named configuration block, parsed and validated.
  *
  * <p>This is an immutable record, and that is load-bearing rather than stylistic: reload
- * detects per-name changes by record equality, so two blocks that parse to equal values are
- * the same configuration and their bundle is carried over rather than rebuilt. Every
- * component therefore has value equality.
+ * detects per-name changes by record equality on this type and on
+ * {@link LlmBundle#policyEffects()}, so two blocks that parse to equal values with the same
+ * key-rule effects keep their bundle rather than rebuilding it. Every component therefore has
+ * value equality.
  *
  * <p>Validation happens in the compact constructor, so an instance that exists is valid.
  * Capability checks that depend on the provider — whether it can moderate, how it counts
@@ -104,14 +105,18 @@ public record LlmConfig(
         requireNotBlankIfPresent(name, apiKey, "api-key");
         requireNotBlankIfPresent(name, baseUrl, "base-url");
         if (timeout.isZero() || timeout.isNegative()) {
-            throw new ConfigValidationException(
-                    "llm." + name + ".timeout must be positive, was " + timeout);
+            throw refused(name, "timeout", "must be positive, was " + timeout);
         }
         // Providers disagree on the upper bound, so this only rejects values no provider
-        // accepts rather than pretending to know each provider's ceiling.
-        if (temperature.isPresent() && (temperature.get() < 0.0 || temperature.get() > 2.0)) {
-            throw new ConfigValidationException("llm." + name
-                    + ".temperature must be between 0.0 and 2.0, was " + temperature.get());
+        // accepts rather than pretending to know each provider's ceiling. NaN is checked
+        // explicitly because it compares false to both bounds, and it can arrive from a file
+        // as well as from a key rule: Typesafe Config reads the text NaN as that number.
+        if (temperature.isPresent()) {
+            double value = temperature.get();
+            if (Double.isNaN(value) || value < 0.0 || value > 2.0) {
+                throw refused(name, "temperature",
+                        "must be between 0.0 and 2.0, was " + value);
+            }
         }
     }
 
@@ -126,10 +131,14 @@ public record LlmConfig(
     private static void requireNotBlankIfPresent(
             String name, Optional<String> value, String key) {
         if (value.isPresent() && value.get().isBlank()) {
-            throw new ConfigValidationException("llm." + name + "." + key
-                    + " is present but blank. Remove the key, or set it to null"
+            throw refused(name, key, "is present but blank. Remove the key, or set it to null"
                     + " to clear one set by a lower layer");
         }
+    }
+
+    /** A failure about one key, which carries the key so that a rule on it can be named. */
+    private static ConfigValidationException refused(String name, String key, String what) {
+        return new ConfigValidationException("llm." + name + "." + key + " " + what, null, key);
     }
 
     private static void requireText(String name, String value, String key) {
@@ -304,6 +313,29 @@ public record LlmConfig(
             }
         }
         return kept;
+    }
+
+    /**
+     * Parses a block holding only a {@code memory} entry, with the same schema checks as
+     * {@link #fromBlock(String, Config)}.
+     *
+     * @param name the configuration name, for error messages
+     * @param memoryOnly a config containing only the {@code memory} entry
+     * @return the parsed memory configuration
+     * @throws ConfigValidationException if the block is malformed, incomplete, or carries
+     *     unknown keys
+     */
+    static MemoryConfig parseMemory(String name, Config memoryOnly) {
+        BlockReader reader = new BlockReader(memoryOnly);
+        try {
+            Optional<MemoryConfig> memory = readMemory(name, reader);
+            reader.requireNoUnknownKeys(name);
+            reader.rethrowFirstMissing();
+            return memory.orElseThrow();
+        } catch (ConfigException e) {
+            throw new ConfigValidationException(
+                    "llm." + name + ".memory is not valid: " + e.getMessage(), e);
+        }
     }
 
     private static Optional<MemoryConfig> readMemory(String name, BlockReader block) {

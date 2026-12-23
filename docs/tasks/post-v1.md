@@ -7598,3 +7598,308 @@ and `git diff origin/dev main` was empty.
   release and pin note, and `AGENTS.md`'s Project state move to `0.5.0`;
 - `dev` returns to `0.6.0-SNAPSHOT` with `[Unreleased]` reopened in `CHANGELOG.md` and
   `project.build.outputTimestamp` kept at `2026-12-20T00:00:00Z`.
+
+### P63 — Key rules: reject, ignore, force or default a configuration key
+
+**Status:** Done, not yet merged — target 0.6.0 · **Branch:** `task/p63-key-policy` · [ADR-0069](../adr/0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md) (Accepted, amends ADR-0006) · [ADR-0070](../adr/0070-warn-when-an-edit-is-overridden-even-if-nothing-is-rebuilt.md) (Accepted, amends ADR-0069)
+**Raised by:** the owner on 2026-12-18
+
+#### Why
+
+An application sometimes needs to say what its configuration files may not contain, or what to
+use when they are silent. The owner gave two cases. A model rejects a `temperature` other than
+its default, and today the error arrives at the first request. An application needs request
+logging off, whatever a file says, because the requests hold personal data.
+
+The only way to refuse a value today is a custom properties handler. It receives the finished
+`LlmConfig` and cannot tell a value the file wrote from a default. ADR-0069 decides the shape:
+rules are declared in code, they run on the raw block before the library's defaults, and their
+effects are visible on the bundle. This entry plans the work.
+
+#### What is already known
+
+Read on `dev` at `d7f9f8b` on 2026-12-21:
+
+- `SnapshotLoader` builds each block as `LlmConfig.fromBlock(name, block.toConfig().withFallback(defaults))`,
+  at about line 160. The rules must run before `withFallback(defaults)`.
+- `LlmBundle` is a public record with six components. The repository constructs it in one place,
+  `SnapshotLoader`, at about line 271.
+- `LlmRegistry.Builder` has no policy method. `keyPolicy(KeyPolicy)` is new.
+- No code converts a Java value to a HOCON value yet. The conversion is new code.
+- The reuse check is `carried.config().equals(config)`. After this work it must also compare the effects.
+
+#### What to do
+
+1. **Decide ADR-0069.** The owner accepts it, or changes it. On acceptance its status becomes
+   `Accepted`, and ADR-0006 gets an `Amends` line.
+2. **Add the types** to the core package: `KeyPolicy` with its `Builder`, `PolicyRule`,
+   `BlockScope`, `KeyRule`, `ConfigKey`, `PolicyEffect` and `Effect`. The names are provisional.
+   Check them against the package and the glossary before writing.
+3. **Apply the policy** to each raw block in `SnapshotLoader`, before `withFallback(defaults)`.
+4. **Add `policyEffects()` to `LlmBundle`.** This changes the canonical constructor of a public
+   record. Record the break under *Changed* in the CHANGELOG, and check whether any test or
+   example builds a bundle by hand.
+5. **Add `LlmRegistry.Builder.keyPolicy(KeyPolicy)`**, with `KeyPolicy.none()` as the default.
+6. **Convert rule values** with `ConfigValueFactory`. A `Duration` becomes a HOCON duration in
+   milliseconds, not `java.time` text. Test each type.
+7. **Reject an unreachable rule in `build()`** (ADR-0069, point 5). Test it.
+8. **Test offline, with no provider.** One test per action per scope. A `REJECT` on a reload
+   leaves the previous snapshot live. A `store` of a text that violates `REJECT` is refused. A
+   registry with no policy gives the same bundles as before. A reload that changes only an effect
+   rebuilds the bundle. The existing tests pass without edits, except where one names the bundle
+   constructor.
+9. **Document it.** A section on key rules in part 2 of the manual. The `temperature is deprecated
+   for this model` row of the error table gets the `REJECT` rule as its prevention. One paragraph
+   in the architecture section of this file, pointing to ADR-0069.
+10. **Run the mutation tests by hand** on core, on a tree that has stopped moving (ADR-0043).
+11. **No live run.** Nothing in this entry calls a model, so the integration tests do not change.
+
+#### The owner's answers, 2026-12-21
+
+- **Secrets in messages:** never printed, for `api-key` and `memory`. As proposed.
+- **When effects are recorded:** as proposed. `FORCED` whenever the rule applies, `IGNORED` only
+  when the file set the key, `DEFAULTED` only when it did not.
+- **Level of `DEFAULTED`:** `DEBUG`.
+- **`memory`:** all four actions in the first version, not only `REJECT` and `IGNORE`. The value
+  is the existing public `MemoryConfig`, so no new type is needed. A `force` replaces the file's
+  whole `memory` block; it does not merge, because fields of two variants cannot be mixed.
+- **The names:** `KeyPolicy`, `KeyRule`, `ConfigKey`, `BlockScope` and `PolicyEffect` stay.
+
+ADR-0069 is `Accepted` with these answers, and ADR-0006's status line names the amendment.
+
+#### What was done
+
+- **Five public types** in the core package: `KeyPolicy` (with `Builder`), `KeyRule` (with
+  `Action`), `ConfigKey`, `BlockScope`, `PolicyEffect` (with `Effect`). `PolicyRule` is a
+  package-private record inside `KeyPolicy`, so the plan's eight public types became five.
+- **The builder has `forAll`, `forProvider`, `forBlock` and `forModel`**, plus
+  `rule(BlockScope, ConfigKey, KeyRule)`. An unreachable rule is refused when it is added, with
+  an `IllegalArgumentException`, not at `build()`: the stack trace then points at the line that
+  added it. An identical model-name glob counts as the same scope.
+- **`SnapshotLoader`** applies the policy to `block.toConfig()` before `withFallback(defaults)`.
+  The log lines are written only after the whole snapshot is built.
+- **`LlmBundle`** has `policyEffects` as its last component. The six-argument constructor is
+  kept and gives an empty list, so the break the plan expected for callers who build a bundle by
+  hand does not happen. No test or example built one by hand.
+- **`ReloadChange.between` also compares the effects.** The plan did not list this. Without it,
+  a file that stops setting an ignored key parsed to the same configuration, the rebuilt bundle
+  was dropped because the reload saw no change, and the old `IGNORED` report stayed live. A
+  test covers it.
+- **A `Duration` is written in nanoseconds**, not milliseconds as the plan said, so that
+  `Duration.ofMillis(1500)` or a sub-millisecond value is not rounded. Every rule value carries
+  the rule as its origin, so a validation error names the rule.
+- **Documentation:** a *Key rules* section in part 2 of the manual, a builder row, the bundle and
+  `PolicyEffect` in *Records*, two `KeyPolicy` rows in *Logging*, and three rows in
+  *Troubleshooting*, including the `REJECT` prevention on the `temperature is deprecated` row.
+  The architecture paragraph went to `AGENTS.md`, where that section is, not to this file.
+- **CHANGELOG** under *Unreleased*: *Added* for the rules, *Changed* for the bundle component and
+  for the reload report.
+
+- **`KeyPolicy.isEmpty()` was removed before merge.** Nothing used it, and the mutation run
+  showed that no test could tell its answer apart.
+- **An eighth example, `KeyRules`** (`./run-rules.sh`), added on 2026-12-22 at the owner's
+  request. It is free and sends no request: an unreachable rule refused, all four actions on two
+  blocks with `policyEffects()` printed, a reload refused by a `reject`, and a reload whose only
+  change is an effect reported as `updated`. Its output was checked by running it. `mvn -q`, which
+  the run scripts use, hides the log of a program run by `exec:java`, so the three `WARN` lines
+  appear only without `-q`; the Javadoc, the `--help` and the manual say so. The README, the
+  manual's *Examples* table, `AGENTS.md` and the other seven scripts now count eight.
+
+- **Review fixes, 2026-12-23:**
+  - **`base-url` user-info redaction:** `KeyPolicy.replaced` now passes string `base-url` values
+    through `LlmConfig.withoutUserInfo`, and prints only the HOCON type name if a malformed
+    non-string `base-url` is replaced, so credentials in a URL never reach a `WARN` log.
+  - **Rule attribution on validation failures (ADR-0069, point 7):** `LlmConfig`'s constructor
+    and `SnapshotLoader`'s capability checks operate on Java values after `ConfigOrigin` is
+    gone, so `ConfigKey.toHocon`'s origin never appeared in most validation errors. `Applied`
+    now attributes validation failures from `LlmConfig.fromBlock`, `validateCapabilities`,
+    `factory.validate` and `requireProduced` to the applied rule(s) whose key path the message
+    names (with word-boundary matching after stripping the `llm.<name>` prefix). `ConfigKey`
+    now also uses the two-argument `ConfigValueFactory.fromAnyRef`/`fromMap(..., origin)`
+    overloads, and catches `Duration.toNanos()` overflow as a `ConfigValidationException`
+    naming the rule.
+  - **`Double.NaN` temperature validation:** `LlmConfig` now checks `Double.isNaN` explicitly
+    (`KeyRule.force(Double.NaN)` previously bypassed `< 0.0 || > 2.0`), and `KeyPolicy.sameValue`
+    compares doubles with `Double.compare`.
+  - **Semantic `memory` comparison in `sameValue`:** `KeyPolicy.sameValue` now parses the raw
+    `memory` sub-block through a package-private `LlmConfig.parseMemory` helper instead of
+    `unwrapped().equals`, so a `token-window` omitting `allow-remote-token-counting`, a cleared
+    `= null` field from a lower layer, or a HOCON coercion no longer emits a false `WARN`.
+  - **Malformed dotted-key parents and `= null` under `ignore()`:** verified via `javap` on
+    Typesafe Config `1.4.9` that `SimpleConfig.hasPath("moderation.enabled")` returns `false`
+    rather than throwing when `moderation = true`, making the old `catch (ConfigException)`
+    unreachable and letting `force`/`defaultTo` overwrite `moderation = true` silently.
+    `applyOne` now refuses a non-object parent explicitly, and `IGNORE` always calls
+    `block.withoutPath(key.path())` so a `= null` cleared in a higher layer does not shadow
+    the library's defaults.
+  - **Deferred logging on `store()` rollback:** `SnapshotLoader.load` now returns a
+    package-private `Loaded<T>` holding the staged map and `toLog`; `LlmRegistry` calls
+    `logEffects()` only after publish (and, for `store()`, after `staged.commit()`).
+  - **Glob `Pattern.DOTALL`, value equality on `KeyRule`/`KeyPolicy`, raw-type guard, and docs
+    alignment:** `BlockScope.compile` uses `Pattern.DOTALL`; `KeyRule` and `KeyPolicy`
+    implement `equals`/`hashCode`; `KeyPolicy.Builder.rule` rejects raw-type value mismatches;
+    `KeyPolicy.Message` uses an explicit `Level` enum; stale pre-ADR-0069 diff wording in
+    `LlmRegistry`, `SnapshotLoader`, `part-2-reference.md`, `README.md` and the missing `rules`
+    entry at `AGENTS.md:246` were updated.
+
+- **Second review, 2026-12-23.** An independent pass over the branch after the fixes above. Each
+  finding was reproduced by running the branch, and the owner approved the changes the same day:
+  - **The rule named in an error could be the wrong one.** The attribution added by the first
+    review searched the whole message for the key, and a message holds file paths: with a rule on
+    `timeout`, a wrong `temperature` in a file called `timeout.conf` was reported as "set by key
+    rule #1". `memory/app.conf` did the same. `ConfigValidationException` now carries the key it
+    is about, package-private, and the rule is found by that. Only a provider's refusal is still
+    searched, because a factory receives an `LlmConfig` and never sees a path.
+  - **A refusal while the bundle is built did not name the rule.** `defaultTo` a `TokenWindow` on
+    an OpenAI model the tokenizer does not know failed inside `createTokenCountEstimator`, about a
+    `memory` the file does not have. The four `create` calls now go through the same step as
+    `validate`. A malformed forced `base-url` is not such a case: all six providers accept it when
+    they build the model.
+  - **`reject` named the wrong line for a substitution.** `api-key = ${VAR}` was reported at
+    `env variables`, and `temperature = ${shared.t}` at the line of `shared.t`, with the advice to
+    remove it. Resolving replaces the origin, so it is now read from the merged layers before
+    they are resolved. A block that is itself a substitution still cannot be read, and the
+    message then says `value from …`.
+  - **An edit that a `force` overrides at run time was silent.** ADR-0070 decides it: a reload
+    that keeps the bundle now warns about a value that was not there at the last accepted load.
+    This includes a new value of an ignored key.
+  - **No test noticed when the log lines were not written.** With the three calls to
+    `logEffects()` removed from `LlmRegistry`, all 309 core tests passed, and the class was not
+    among those the mutation run covered. Core's tests now have an SLF4J binding of their own,
+    `RecordingLogs`, which adds no dependency.
+  - **`temperature = NaN` in a file was accepted by `0.5.0`**, measured with the artifact from
+    Central, and is refused since the first review. The CHANGELOG said that nothing changes
+    without a policy; it now has a *Fixed* entry. The comment in `LlmConfig` said only a rule can
+    bring a `NaN`, and a file can too.
+  - **A misspelled scope does nothing, in silence**, for example `forProvider("opnai", ...)`. It
+    stays that way, because a reload may add the block later, and the manual now says so.
+
+- **Third review, 2026-12-23:**
+  - **`docs/manual/README.md` still said "four of the seven are free"** and omitted `KeyRules`;
+    updated to five of the eight.
+  - **Two `javac` unused-resource warnings** in `KeyPolicyTest` (`buildWritesTheLines` and
+    `aNestedKeyAndAWarningAreFoundTheSameWay`) cleared so core compiles with zero warnings.
+  - **Stale pre-ADR-0069 diff wording** updated in `LlmConfig` and `ReloadChange` Javadoc and in
+    `docs/manual/part-2-reference.md` (*Records*, *Exceptions*, and *Troubleshooting* for forced
+    secret keys); ADR-0069 and ADR-0070 citations linked in `CHANGELOG.md` and
+    `part-2-reference.md`.
+  - **Forced `timeout` formatting and overflow path:** `KeyPolicy.replaced` now prints a forced
+    `Duration` with `Duration.toString()` (e.g. `PT1M`) instead of nanoseconds, and
+    `ConfigKey.durationValue` includes `llm.<name>.timeout` when `toNanos()` overflows.
+
+- **Fourth review, 2026-12-23**, of the third one's commit:
+  - **`PT1M` in the log could not be copied into the file.** HOCON refuses it with `Could not
+    parse time unit 'M'`, while the nanoseconds it replaced were accepted. The `WARN` now prints
+    the forced value as `"60s"`, `"1500ms"` or, below a millisecond, `"1500ns"`, and a test puts
+    the printed value back in the file. The value given to the parse stays in nanoseconds, as
+    ADR-0069 point 7 says.
+  - **`ConfigKey` had a second constructor and an interface of its own only for the overflow
+    message.** `toHocon` now catches the `ArithmeticException` and has the path already. The
+    message ends in `(set by key rule #1 …)`, like the others. The interface also took
+    `durationValue` out of the mutation run: the total stayed at 351 because `replaced` gained one
+    mutant while `durationValue` lost its only one.
+  - **"Always something about the text"** was said of `ConfigValidationException` in the manual and
+    in its Javadoc. A rule can give an invalid value, or remove a key the provider needs, and then
+    the text is correct. Measured with `force(3.0)` on `TEMPERATURE` and a `store()` of a valid
+    text. Both places now name the exception.
+  - **The fifth survivor of the second review was dated wrong**, as found before that review. It
+    was in `attributeProviderRefusal`, which that review added.
+
+- **README and tutorial, 2026-12-23:** added a *Key rules* section with a `KeyPolicy` example and
+  an opening pointer in `README.md` (plus the logging link), and an offline *Key rules* section in
+  `docs/manual/part-1-tutorial.md` with the captured output of `./run-rules.sh`.
+- **A check of those documents, 2026-12-23**, against the code and a run of the example, found seven
+  things. No code changed:
+  - **README and tutorial said that every rule that can never apply is refused.** The builder
+    refuses one only when an earlier rule on the same key covers every block or has the same scope,
+    as ADR-0069 and the reference say. Measured: `ignore()` on `claude-*` and then `reject()` on
+    `claude-sonnet-5*` is accepted, and the `reject` never applies. Both now use the reference's
+    wording, and the reference names the pattern case.
+  - **Nothing said that key rules are not in `0.5.0`**, while the dependency snippets install it.
+    P49 met the same problem and added a note. The README, the reference and the tutorial's section
+    now have one. It does not point at `main`, as P49's did, because `main`'s README still says
+    `0.4.0`. **The `0.6.0` release has to remove these three notes** when it updates the snippets.
+  - **"Without secret values"** suggested that `policyEffects()` lists the other values. A
+    `PolicyEffect` has a key and an effect, and never a value.
+  - **The README did not say that the first rule that covers a block decides.**
+  - **The README's *Why* had no point about key rules**, but called its four points "the whole
+    library" and said that each example demonstrates one of them. Key rules are now the fifth.
+  - **The README's table of `LlmBundle` components left out `policyEffects()`.**
+  - **The tutorial's contents said "three deliberate failures"** for step 6, which has had four
+    since `1460d10` (2026-09-07).
+
+#### Mutation tests, 2026-12-21 and 2026-12-23
+
+PIT on the new and changed classes with the module's own configuration and `-DtargetClasses`
+narrowed to them:
+
+- **2026-12-21 first run (8 classes): 33 mutants not killed** — 25 survived, 8 with no coverage.
+  Almost all were in the log messages. Adding 9 tests (7 calling `KeyPolicy.apply` directly in
+  `Messages`, plus `theKeys` and `scopesHaveValueEquality`) brought the second run to 170
+  mutants, 166 killed (98%). That run misclassified `BlockScope.stringAt` returning `""` as
+  equivalent: `BlockScope.modelName("*")` is non-blank and its glob matches `""`, so a block
+  with a non-text `model-name` would falsely match.
+- **2026-12-23 post-review run (9 classes: `KeyPolicy*`, `KeyRule*`, `ConfigKey*`,
+  `BlockScope*`, `PolicyEffect*`, `LlmBundle*`, `ReloadChange*`, `SnapshotLoader*`,
+  `LlmConfig*`):** **254 mutants, 249 killed, test strength 98%, 0 without coverage.**
+  `BlockScope.stringAt` is now killed by `forModel("*")` against missing/non-text `model-name`.
+  The five survivors are accepted:
+  - `SnapshotLoader$Loaded.logEffects` (`forEach`) and `KeyPolicy$Applied.log` (`Level.WARN`
+    branch): they write to SLF4J, which core's tests do not bind. What is written and when
+    `toLog` is populated are tested; delivery to a binding is SLF4J's part.
+  - `BlockScope.hashCode`, `KeyRule.hashCode` and `KeyPolicy.hashCode` returning `0`: legal
+    hashes; equality is tested for all three.
+- **2026-12-23, after the second and third reviews (the nine classes, plus `LlmRegistry*`,
+  `ConfigLoader*` and `ConfigValidationException*`):** **351 mutants, 347 killed (99%), 0 without
+  coverage.** The four survivors are the three `hashCode` above and `Optional.empty()` replaced by
+  itself in `LlmRegistry.reload`, an equivalent mutant. The two that wrote to SLF4J are killed now,
+  and the new `Duration` branch in `KeyPolicy.replaced` is killed by
+  `KeyPolicyTest.Messages.eachTypedComparisonNoticesADifference`. The first run of the second
+  review had a fifth survivor that was a real gap: nothing tested a provider's refusal of a block
+  named like a key.
+- **2026-12-23, after the fourth review (the same 12 classes):** **361 mutants, 357 killed (99%),
+  0 without coverage**, with the same four survivors. The new `inHoconUnits` has nine, all killed.
+
+#### Verified
+
+On 2026-12-23, on this branch, after the fourth review and README/tutorial additions:
+
+- `mvn clean verify` from the root (non-root user): BUILD SUCCESS across all 10 modules, 423 tests,
+  0 failures, 0 skipped, 0 compiler warnings in core. Core runs 332 tests, of which 61 are in
+  `KeyPolicyTest`.
+- `./run-rules.sh` ran against the installed artifacts and its captured output matches the block
+  in `docs/manual/part-1-tutorial.md`.
+- `build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems found.
+
+Before it, after the third review:
+
+- `mvn clean verify` from the root (non-root user): BUILD SUCCESS across all 10 modules, 419 tests,
+  0 failures, 0 skipped, 0 compiler warnings in core. Core runs 328 tests, of which 57 are in
+  `KeyPolicyTest` and 45 in `LlmConfigTest`.
+- PIT on the 12 new/changed classes: 351 mutants, 347 killed (99%), 0 uncovered.
+- `./run-rules.sh` and `mvn -pl modelrack4j-examples exec:java` without `-q` ran and printed all
+  four steps and the three `WARN` lines as expected.
+- `build/check-docs.py`: checked 70 ADRs and 86 tracked markdown files, no problems found.
+
+Before it, after the second review:
+
+- `mvn clean verify` from the root: BUILD SUCCESS across all 10 modules, 419 tests, 0 failures. Two
+  were skipped, because the run was made as `root`, which ignores the file permissions they rely
+  on. Core runs 328 tests, of which 57 are in `KeyPolicyTest`.
+- The findings of the second review were run again as a separate program against the fixed
+  classes, with a real SLF4J binding: each message and log line is as described above.
+- The `KeyRules` example ran and printed all four steps as before.
+- `build/check-docs.py`: 70 ADRs, no problems found.
+
+Before it, after the first review:
+
+- `mvn clean verify` from the root: BUILD SUCCESS across all 10 modules (400 tests total, 0
+  failures, 0 skipped). Core runs 309 tests, of which 39 are in `KeyPolicyTest` and 44 in
+  `LlmConfigTest` (including `Double.NaN` and infinities); the six provider modules (89 tests)
+  and the examples (2 tests) pass unchanged.
+- `./run-rules.sh` ran against the installed artifacts and printed all four steps as expected.
+- `mvn -pl modelrack4j-core javadoc:javadoc`: no warning on the new or changed types (the 7
+  pre-existing warnings are on `ReloadFailure`, `MemoryConfig`, `ReloadChange`,
+  `StaleLayerException` and `UnknownConfigurationException`).
+- `build/check-docs.py`: checked 69 ADRs and 85 tracked markdown files, no problems found.
+- No live run. Nothing in this entry calls a model.

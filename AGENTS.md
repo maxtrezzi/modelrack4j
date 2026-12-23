@@ -9,7 +9,7 @@ and points here; every ADR that cites the old name still resolves.
 
 **v1 is complete, the repository is public, and `0.5.0` is the current release.** Ten Maven
 modules and six providers, hot reload, a two-part manual with a provider catalogue beside it,
-and seven runnable examples. M0–M6 are
+and eight runnable examples. M0–M6 are
 done: M6's trigger fired on 2026-09-02, when the owner tested the library and judged it
 publishable, and `io.github.maxtrezzi:modelrack4j-*:0.1.0` was signed and published to Maven
 Central the same evening. `0.2.0` followed on 2026-09-07 — custom properties, a closed schema,
@@ -243,7 +243,7 @@ mvn -pl modelrack4j-core test -Dtest=LlmRegistryTest                        # si
 mvn -pl modelrack4j-core test -Dtest='LlmRegistryTest#unknownNameThrows'    # single method
 mvn -Pintegration verify                 # provider tests against real APIs (keys from env)
 mvn -pl modelrack4j-core org.pitest:pitest-maven:mutationCoverage   # mutation testing, core only
-./run-atomic.sh                          # an example (also database, properties, local, swap, chat, council; --help each)
+./run-atomic.sh                          # an example (also database, properties, rules, local, swap, chat, council; --help each)
 ```
 
 Scope `-Dtest=` to a module with `-pl`. Running it from the root across all modules fails
@@ -352,6 +352,24 @@ from resolution. Parse each layer **without resolving**, merge with `withFallbac
 (lowest → highest precedence), then call `.resolve()` exactly ONCE on the merged result.
 Resolving per layer breaks mandatory `${VAR}` substitution in layered setups. This has a
 dedicated regression test; keep it.
+
+**Key rules run on the raw block, before the defaults (ADR-0069).** `SnapshotLoader` applies the
+application's `KeyPolicy` to each block after the layers are merged and before
+`withFallback(defaults)`. Do not move it after the defaults: `reject` and `defaultTo` need to
+know whether the file set a key, and once `timeout = 60s` is merged in, a key the file never
+wrote looks the same as one it did. The rules come only from code, never from a file, because a
+file that could declare them could also remove its own protection. Bundle reuse and
+`ReloadChange` compare the configuration **and** `policyEffects()`: a file that stops setting
+an ignored key parses to the same `LlmConfig`, and comparing the configuration alone left the
+old `IGNORED` report live. Three more things here look like detail and are not. **A refusal
+carries its key** (`ConfigValidationException.key()`, package-private), which is how the message
+names the rule: searching the message for the key blamed a rule on `timeout` for any error in a
+file called `timeout.conf`. Only a provider's refusal is searched, because a factory never sees a
+path. **Where a key is written is read from the merged layers before they are resolved**
+(`ConfigLoader.Merged.written`), because resolving gives `api-key = ${VAR}` the origin
+`env variables`; every value still comes from the resolved one. **A carried bundle can still have
+something to log (ADR-0070)**, so the registry keeps the last accepted load beside the snapshot:
+do not move the logging into the build of a bundle.
 
 **A layer is a `ConfigSource`, not a file (ADR-0042).** `ConfigSource` is `id()` plus
 `text()` and names no file, path or URL, so a layer can be a database row; `ChangeNotifier`

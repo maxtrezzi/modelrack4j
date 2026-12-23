@@ -1,6 +1,6 @@
 # ADR-0006: Named configurations, one merged snapshot, per-name diffing
 
-- **Status:** Accepted
+- **Status:** Accepted — the per-name diff amended by [ADR-0069](0069-key-rules-are-declared-in-code-and-run-on-the-raw-block.md)
 - **Date:** 2026-07-26 *(record backfilled; the decision itself predates it)*
 - **Supersedes:** —
 

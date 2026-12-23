@@ -28,10 +28,21 @@ package io.github.maxtrezzi.modelrack4j;
  * {@link ConfigAccessException} instead, which is not a subclass of this one. The two are
  * separate because the answer differs: invalid text has to be changed, and an unreachable
  * layer has to be retried.
+ *
+ * <p>There is one exception: the cause can be a {@link KeyPolicy} rule that gives an invalid
+ * value, or removes a key the provider needs, although the text is correct. The message then
+ * says {@code set by key rule} or {@code removed by key rule}, and the rule in the
+ * application's code is what has to change.
  */
 public final class ConfigValidationException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
+
+    /**
+     * The path of the block's key this failure is about, such as {@code timeout}, or null when
+     * it is not about one key.
+     */
+    private final transient String key;
 
     /**
      * Creates an exception describing what is wrong with the configuration.
@@ -40,6 +51,7 @@ public final class ConfigValidationException extends RuntimeException {
      */
     public ConfigValidationException(String message) {
         super(message);
+        this.key = null;
     }
 
     /**
@@ -50,6 +62,30 @@ public final class ConfigValidationException extends RuntimeException {
      * @param cause the underlying failure, typically from the config parser
      */
     public ConfigValidationException(String message, Throwable cause) {
+        this(message, cause, null);
+    }
+
+    /**
+     * Creates an exception about one key of a block.
+     *
+     * @param message what failed validation, and where
+     * @param cause the underlying failure, or null
+     * @param key the key's path inside the block, or null when the failure is not about one key
+     * @implNote Lets {@link KeyPolicy} name the rule that set the key without searching the
+     *     message for it. A message also holds file paths, so searching blamed a rule on
+     *     {@code timeout} for any failure in a file called {@code timeout.conf}.
+     */
+    ConfigValidationException(String message, Throwable cause, String key) {
         super(message, cause);
+        this.key = key;
+    }
+
+    /**
+     * Returns the key this failure is about.
+     *
+     * @return the key's path inside the block, or null when the failure is not about one key
+     */
+    String key() {
+        return key;
     }
 }

@@ -77,8 +77,8 @@ import org.slf4j.LoggerFactory;
  * {@link #snapshot()} and look all of them up in it.
  *
  * <p>Unchanged blocks are not rebuilt: the diff is record equality on the parsed
- * configuration, and a name whose block did not change keeps the very bundle instance it
- * had.
+ * configuration and on the effects of the key rules ({@link LlmBundle#policyEffects()}), and
+ * a name whose block did not change keeps the very bundle instance it had.
  *
  * <h2>Writing a layer back</h2>
  *
@@ -140,6 +140,16 @@ public final class LlmRegistry<T> implements AutoCloseable {
     private volatile Map<String, LlmBundle<T>> bundles;
 
     /**
+     * The last load that was accepted, which the next one is compared with. Guarded by
+     * {@link #reloadLock}.
+     *
+     * @implNote Not the same as {@link #bundles}: a load that changes no bundle publishes
+     *     nothing, but may still have found a value that a key rule overrides, and the next
+     *     load must not report that one again (ADR-0070).
+     */
+    private SnapshotLoader.Loaded<T> lastLoad;
+
+    /**
      * Empty when nothing notifies this registry, and again once closed.
      *
      * @implNote An {@link AtomicReference} rather than a volatile field because
@@ -152,12 +162,13 @@ public final class LlmRegistry<T> implements AutoCloseable {
     private final AtomicReference<ChangeNotifier> notifier = new AtomicReference<>();
 
     private LlmRegistry(List<Layer> layers, SnapshotLoader<T> loader,
-            Map<String, LlmBundle<T>> bundles) {
+            SnapshotLoader.Loaded<T> loaded) {
         this.layers = layers;
         this.sources = Layer.sourcesOf(layers);
         this.writableSources = writableAmong(this.sources);
         this.loader = loader;
-        this.bundles = bundles;
+        this.lastLoad = loaded;
+        this.bundles = loaded.bundles();
     }
 
     /**
@@ -393,8 +404,9 @@ public final class LlmRegistry<T> implements AutoCloseable {
      * reload, so a listener that reloads recurses.
      *
      * @return what changed, or empty when the reloaded configuration equals the one already
-     *     in effect. The comparison is record equality on the parsed configuration, not on
-     *     the text, so reformatting a layer changes nothing and publishes nothing.
+     *     in effect. The comparison is record equality on the parsed configuration and on
+     *     the effects of the key rules, not on the text, so reformatting a layer changes
+     *     nothing and publishes nothing.
      * @throws ConfigValidationException if a layer does not parse or does not validate
      * @throws ConfigAccessException if a layer cannot be read
      * @throws RuntimeException whatever a provider's builder threw. Nothing was swapped: the
@@ -407,13 +419,13 @@ public final class LlmRegistry<T> implements AutoCloseable {
         // after its listeners have already announced it. Readers never take this lock.
         synchronized (reloadLock) {
             Map<String, LlmBundle<T>> previous = bundles;
-            Map<String, LlmBundle<T>> staged;
+            SnapshotLoader.Loaded<T> staged;
             ReloadChange change;
             try {
-                staged = loader.load(previous);
+                staged = loader.load(lastLoad);
                 // Inside the try as well: everything that can fail must be reported, or
                 // reloadQuietly() would swallow it with no log and no listener called.
-                change = ReloadChange.between(previous, staged);
+                change = ReloadChange.between(previous, staged.bundles());
             } catch (RuntimeException e) {
                 // ADR-0031: logged whether or not anyone listens, and whether or not this
                 // reload has a caller to throw to. Without it, a typo in a config file makes
@@ -429,14 +441,26 @@ public final class LlmRegistry<T> implements AutoCloseable {
                 // A wakeup that turned out to change nothing: an unrelated file in a watched
                 // directory, a save that rewrote the same bytes, or an application asking
                 // for a reload after writing what was already there. Publishing here would
-                // hand out new instances of identical bundles for no reason.
+                // hand out new instances of identical bundles for no reason. The key rules
+                // may still have a new value to warn about.
+                accepted(staged);
                 return Optional.empty();
             }
 
-            bundles = staged;   // THE swap: one write, whole snapshot, nothing torn
+            bundles = staged.bundles();   // THE swap: one write, whole snapshot, nothing torn
+            accepted(staged);
             notify(reloadListeners, change, "reload");
             return Optional.of(change);
         }
+    }
+
+    /**
+     * Records a load as the one the next is compared with, and writes what its key rules have
+     * to say. Called with {@link #reloadLock} held, and only once nothing can undo the load.
+     */
+    private void accepted(SnapshotLoader.Loaded<T> loaded) {
+        lastLoad = loaded;
+        loaded.logEffects();
     }
 
     /**
@@ -480,8 +504,8 @@ public final class LlmRegistry<T> implements AutoCloseable {
      * @param target the layer to write, which must be one of this registry's own
      * @param text the layer's new content, as HOCON
      * @return what changed, or empty when the new text means exactly what was already live —
-     *     the comparison is on the parsed configuration, so a reformatting is stored and
-     *     reported as no change
+     *     the comparison is on the parsed configuration and on the effects of the key rules,
+     *     so a reformatting is stored and reported as no change
      * @throws ConfigValidationException if the layer is not one of this registry's own,
      *     or if the text does not parse or does not validate
      * @throws ConfigAccessException if the text validates but cannot be stored, or if
@@ -597,10 +621,10 @@ public final class LlmRegistry<T> implements AutoCloseable {
         StagedWrite staged = StagedWrite.prepare(target, text);
         try {
             Map<String, LlmBundle<T>> previous = bundles;
-            Map<String, LlmBundle<T>> next = loader.load(previous, staging(target, staged));
-            ReloadChange change = ReloadChange.between(previous, next);
+            SnapshotLoader.Loaded<T> next = loader.load(lastLoad, staging(target, staged));
+            ReloadChange change = ReloadChange.between(previous, next.bundles());
 
-            bundles = next;   // published, but nobody is told: this is the caller's change
+            bundles = next.bundles();   // published, but nobody is told: this is the caller's change
             boolean stored = false;
             try {
                 staged.commit();
@@ -614,6 +638,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
                     bundles = previous;
                 }
             }
+            accepted(next);
             return change.isEmpty() ? Optional.empty() : Optional.of(change);
         } finally {
             staged.discard();
@@ -690,6 +715,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
                 chatModelListeners;
         private Function<? super LlmConfig, ? extends List<? extends ModerationModelListener>>
                 moderationModelListeners;
+        private KeyPolicy keyPolicy = KeyPolicy.none();
 
         private Builder() {
         }
@@ -751,6 +777,31 @@ public final class LlmRegistry<T> implements AutoCloseable {
                 Function<? super LlmConfig, ? extends List<? extends ModerationModelListener>>
                         listeners) {
             this.moderationModelListeners = listeners;
+            return this;
+        }
+
+        /**
+         * Sets the application's rules on what its configuration files may set.
+         *
+         * <p>Optional; the default is {@link KeyPolicy#none()}, which leaves every block as the
+         * file wrote it. The rules are fixed here: every reload, and every
+         * {@link WritableConfigSource} store, is checked against the same policy, and a text
+         * that a {@code reject} rule forbids is refused like any invalid text (ADR-0069).
+         *
+         * <pre>{@code
+         * LlmRegistry<Void> registry = LlmRegistry.builder()
+         *         .configFiles(List.of(base))
+         *         .keyPolicy(KeyPolicy.builder()
+         *                 .forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())
+         *                 .build())
+         *         .build();
+         * }</pre>
+         *
+         * @param policy the rules, not null
+         * @return this builder
+         */
+        public Builder<T> keyPolicy(KeyPolicy policy) {
+            this.keyPolicy = Objects.requireNonNull(policy, "policy");
             return this;
         }
 
@@ -921,11 +972,12 @@ public final class LlmRegistry<T> implements AutoCloseable {
          *
          * @return the registry
          * @throws ConfigValidationException if no layer was given, two layers share an id,
-         *     any block is invalid or carries a key the schema does not know, a configuration
-         *     is set to {@code null}, any provider or the custom-properties handler rejects a
-         *     configuration, a listener function fails, a provider builds a model without the
-         *     listeners it was given, or watching was asked for and no layer is a file. A configuration
-         *     that defines no names is not an error: the registry is simply empty
+         *     any block is invalid, carries a key the schema does not know or violates a
+         *     {@code reject} key rule, a configuration is set to {@code null}, any provider or
+         *     the custom-properties handler rejects a configuration, a listener function fails,
+         *     a provider builds a model without the listeners it was given, or watching was
+         *     asked for and no layer is a file. A configuration that defines no names is not an
+         *     error: the registry is simply empty
          * @throws ConfigAccessException if any layer cannot be read
          * @throws UncheckedIOException if watching is enabled and a configured directory
          *     cannot be watched
@@ -936,11 +988,13 @@ public final class LlmRegistry<T> implements AutoCloseable {
             // watch(true) with no files — is reported before any work, rather than after a
             // slow load.
             ChangeNotifier chosen = chooseNotifier(layers);
+            SnapshotLoader.Loaded<T> loaded;
             LlmRegistry<T> registry;
             try {
                 SnapshotLoader<T> loader = new SnapshotLoader<>(layers, customPropertiesHandler,
-                        chatModelListeners, moderationModelListeners);
-                registry = new LlmRegistry<>(layers, loader, loader.load(Map.of()));
+                        chatModelListeners, moderationModelListeners, keyPolicy);
+                loaded = loader.load(SnapshotLoader.Loaded.nothing());
+                registry = new LlmRegistry<>(layers, loader, loaded);
             } catch (RuntimeException e) {
                 // A bad layer must not leave a notifier the caller thinks we took ownership
                 // of: build() does not return, so nobody else can close it.
@@ -951,6 +1005,7 @@ public final class LlmRegistry<T> implements AutoCloseable {
                 registry.notifier.set(chosen);
                 startOrClose(chosen, registry);
             }
+            loaded.logEffects();
             return registry;
         }
 
