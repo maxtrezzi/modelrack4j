@@ -471,7 +471,7 @@ var registry = LlmRegistry.builder()
 | `sources(List<ConfigSource>)` / `sources(ConfigSource...)` | The layers, from anywhere: see *[Configuration that is not a file](#configuration-that-is-not-a-file)*. Replaces `configFiles`; the last of the two calls wins. Rejects a `null` list/array or any `null` element with `NullPointerException`. |
 | `watch(boolean)` | Off by default. On, the registry starts one daemon thread and watches the layers that are files, whichever of the two methods above supplied them. Layers that are not files are ignored; at least one must be a file. |
 | `notifier(ChangeNotifier)` | Something of your own that tells the registry when the configuration changed. Cannot be combined with `watch(true)`. |
-| `debounce(Duration)` | How long the files must be quiet before a reload runs. Must be positive. |
+| `debounce(Duration)` | How long the files must be quiet before a reload runs. Must be positive and fit in a nanosecond `long` (`<= Long.MAX_VALUE` ns), or `IllegalArgumentException` is thrown. |
 | `customPropertiesHandler(...)` | Turns each block's `custom-properties` into an object of yours, and fixes the registry's type: see *[Values of your own](#values-of-your-own)*. Rejects `null` with `NullPointerException`, returns a new `Builder<U>` copying all other settings, and leaves the previous builder unchanged. Optional; without it the registry is an `LlmRegistry<Void>`. |
 | `withoutCustomPropertiesHandler()` | Clears any registered `CustomPropertiesHandler` and returns a new `Builder<Void>` copying all other settings, leaving the previous builder unchanged. |
 | `chatModelListeners(...)` | Gives each configuration's chat model and streaming chat model their `ChatModelListener`s: see *[Listeners on the models](#listeners-on-the-models)*. Optional. |
@@ -751,7 +751,7 @@ layer that is never reloaded, with no error and no log line.
 
 | Method | Contract |
 |---|---|
-| `FileChangeNotifier.of(List<Path>, Duration)` | A notifier for those files, not yet started. An empty list throws `ConfigValidationException`; a duration that is zero or negative throws `IllegalArgumentException`, as `debounce(...)` does for the same value. |
+| `FileChangeNotifier.of(List<Path>, Duration)` | A notifier for those files, not yet started. An empty list throws `ConfigValidationException`; a duration that is zero, negative, or too large to express in nanoseconds (`> Long.MAX_VALUE` ns) throws `IllegalArgumentException`, as `debounce(...)` does. |
 | `start(Runnable)` | Called once by `build()`. Starting twice, or starting one that was closed, throws `IllegalStateException` — a closed notifier is spent. |
 | `close()` | Called by `LlmRegistry.close()`. Stops the daemon thread, waiting up to five seconds for a reload it had already started. |
 
@@ -1188,7 +1188,11 @@ deduplicated set of parent directories and filters events by filename.
 
 The symlink handling is deliberately asymmetric, and it must not be refactored away. Resolving a
 symlink to its real path at registration — the obvious implementation — makes a ConfigMap swap
-**completely invisible**: it produces no event at all under that strategy.
+**completely invisible**: it produces no event at all under that strategy. One boundary remains:
+the *parent* directory is resolved with `toRealPath()` so two spellings of the same directory do
+not register twice, which means swapping a symlink on a parent or ancestor directory itself (such
+as `/current/llm.conf` where `current -> v1`) is not detected — only edits or symlink swaps inside
+the watched directory are.
 
 ### Latency
 
@@ -1457,7 +1461,11 @@ takes no key. Choose each one:
 
 Core checks both before it calls `validate()`, so if you declare `api-key` `MANDATORY`,
 `config.apiKey()` is always present there and in every `create…` method. Pass `base-url`, when
-present, to every builder you call, not only to the chat model.
+present, to every builder you call, not only to the chat model. Core calls
+`createStreamingChatModel` only when `config.streaming()` is `true`, so a factory does not need
+to check that flag itself and returns `Optional.empty()` only when the provider does not support
+streaming. In provider unit tests, use `LlmConfig.builder()` (and `toBuilder()`) rather than
+repeating the 14-argument record constructor.
 
 `validate()` is for what core cannot see — a rule specific to your provider. Throw
 `ConfigValidationException` with a message naming the block and the way out; those messages
@@ -1606,15 +1614,16 @@ Deliberate and permanent:
 | `` llm.SL.temperature is set (…), but key rule #1 … forbids it `` | A `reject` [key rule](#key-rules) of your application covers a key the file sets | Remove the key from the file. The rule is in your code, not in a file, so it cannot be turned off from the configuration. |
 | An edit changes nothing, and the log says `is replaced … by key rule #1` or `is ignored by key rule #1` | A `force` or `ignore` [key rule](#key-rules) of your application decides that key | Nothing to correct in the file. If the value has to change, change the rule in the code. |
 | `` Key rule #2 (…) can never apply `` | An earlier rule on the same key covers every block, or has the same scope | Move the narrower rule before the wider one, or remove it. |
-| `UnknownConfigurationException` at runtime | The name was removed from the configuration while running | Catch it and re-read `names()`, or keep the block. The exception's `configurationName()` gives the name that was asked for. |
+| `UnknownConfigurationException` at runtime | The name was removed from the configuration while running | Use `find(name)` if absence is expected, or catch it and re-read `names()`. The exception's `configurationName()` gives the name that was asked for. |
 | `watch(true) watches configuration files, and none of these layers is one` | `watch(true)` where no layer is a file — every one is a database row, or your own `ConfigSource` | There is nothing the library can watch. Call `reload()` when the configuration changes, or pass a `ChangeNotifier`. One file layer among the others is enough to watch that file. |
 | `Configuration source … cannot be read` | A layer's file is missing or unreadable, at `build()` or at any reload. Calling `text()` on the source yourself says `Configuration file does not exist or is not readable` instead | Check the path and the permissions. This is a `ConfigAccessException`, not a validation failure: nothing was found wrong with the text, because the text could not be read. |
 | `Cannot write the configuration …`, `Cannot replace the configuration file …` | A `store` could not write the layer — the directory is not writable, the disk is full. The message names that directory; the cause after the last colon, for example `java.nio.file.AccessDeniedException`, names the temporary file the write goes through rather than your configuration — and when it is the directory that refused, that file was never created | The previous configuration is still live and the layer still holds its old text; nothing was half-applied. Also a `ConfigAccessException`. Making the **file** writable does not help — it is the directory that is written. |
-| Something escapes a `catch (ConfigValidationException)` that used to catch it | A layer that cannot be reached now throws `ConfigAccessException`, which is deliberately not a subclass | Catch both types where you want the previous behaviour. The split is what lets an application answer `400` for a text it cannot accept and `503` for a disk it cannot write. |
+| Something escapes a `catch (ConfigValidationException)` that used to catch it | A layer that cannot be reached now throws `ConfigAccessException`, which is deliberately not a subclass | Catch both types where you want the previous behaviour, or catch `ModelrackException` if you want one boundary over all four library-defined exceptions. The split is what lets an application answer `400` for a text it cannot accept and `503` for a disk it cannot write. |
 | `Configuration sources must have distinct ids` | Two layers with the same id — often one file listed twice | Remove the repeat. File ids are the absolute path, so two spellings of one file count as one. |
 | `` llm.SL has a key this library does not know `` | A misspelling — `temperatur` for `temperature` — or a value your own application reads, written directly in the block | Fix the spelling, or move the value into that block's `custom-properties`, which is never checked. The message names every offending key with its layer and line. |
 | `` does not apply to memory.type `` | A memory key belonging to the other variant — `allow-remote-token-counting` or `max-tokens` on a `message-window` block, `max-messages` on a `token-window` one | Remove the key, or change `memory.type`. The library knows the key; only this block's type makes it wrong, which is why it is not reported as a key it does not know. |
 | `` llm.SL is set to null `` , `` llm is set to null `` | An attempt to remove a configuration from a higher layer | `= null` clears a *value* inside a block, not the block. Remove the configuration from the layer that defines it. |
+| `` llm.SL.moderation must be a block `` | `moderation` set to a scalar such as `moderation = true` | Write a block instead: `moderation { enabled = true }`. |
 | `` llm.SL.custom-properties must be a block of values `` | `custom-properties` set to a number, a string or a list | It has to be a block: `custom-properties { … }`. |
 | `` the custom-properties handler rejected this configuration `` | Your own `CustomPropertiesHandler` threw | The message continues with yours, and the cause is the exception you threw. The previous configuration is still live. |
 | `` the custom-properties handler returned null `` | Your own `CustomPropertiesHandler` returned `null` instead of an object | Return a value. `null` is refused because the registry's type parameter says the object is there, so it would reach your code much later. To mean "nothing here", return an empty record of your own, or use `Optional` as your type. |
