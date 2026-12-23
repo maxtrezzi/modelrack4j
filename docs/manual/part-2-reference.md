@@ -999,7 +999,7 @@ is how a reload decides what changed. Every component participates, including `d
 
 | Exception | When |
 |---|---|
-| `ConfigValidationException` | A block is malformed, a value is out of range, a substitution is unresolved, a `reject` [key rule](#key-rules) forbids a key, or a provider rejects its configuration. Always something about the text. Unchecked. |
+| `ConfigValidationException` | A block is malformed, a value is out of range, a substitution is unresolved, a `reject` [key rule](#key-rules) forbids a key, or a provider rejects its configuration. It says something about the text, with one exception: when the message says `set by key rule` or `removed by key rule`, the cause is a rule in your code, and the text may be correct. Unchecked. |
 | `ConfigAccessException` | A layer cannot be reached: a file that is missing or unreadable, a directory that cannot be written, a full disk, a database that is down. Nothing is wrong with the configuration — it could not be read or stored. **Not** a subclass of `ConfigValidationException`. Unchecked. |
 | `UnknownConfigurationException` | `get()` on a name that is not in the current snapshot. |
 | `UncheckedIOException` | Watching was requested and a directory cannot be watched. |

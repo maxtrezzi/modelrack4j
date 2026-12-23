@@ -89,19 +89,10 @@ public final class ConfigKey<V> {
     private final String path;
     private final Class<V> type;
     private final boolean secret;
-    private final ToHocon<V> toHocon;
-
-    @FunctionalInterface
-    private interface ToHocon<V> {
-        ConfigValue convert(String where, V value, String origin);
-    }
+    private final BiFunction<V, String, ConfigValue> toHocon;
 
     private ConfigKey(String path, Class<V> type, boolean secret,
             BiFunction<V, String, ConfigValue> toHocon) {
-        this(path, type, secret, (where, value, origin) -> toHocon.apply(value, origin));
-    }
-
-    private ConfigKey(String path, Class<V> type, boolean secret, ToHocon<V> toHocon) {
         this.path = path;
         this.type = type;
         this.secret = secret;
@@ -147,24 +138,27 @@ public final class ConfigKey<V> {
     /**
      * Converts a rule value to the HOCON value the configuration file would hold.
      *
-     * @param where the block-qualified path, such as {@code llm.SL.timeout}, for overflow errors
+     * @param where the path with its block, such as {@code llm.SL.timeout}, for the message
+     *     when HOCON cannot hold the value
      * @param value the rule value
      * @param origin where the value comes from, for the messages of a later validation
      * @return the HOCON value
+     * @throws ConfigValidationException if HOCON cannot hold the value
      */
     ConfigValue toHocon(String where, V value, String origin) {
-        return toHocon.convert(where, Objects.requireNonNull(value, "value"), origin);
+        Objects.requireNonNull(value, "value");
+        try {
+            return toHocon.apply(value, origin);
+        } catch (ArithmeticException overflow) {
+            // Only a duration can get here, so the value is safe to print. Typesafe Config
+            // reads a duration as a long count of nanoseconds, and this one does not fit.
+            throw new ConfigValidationException(where + " is out of range, was " + value
+                    + " (set by " + origin + ")", overflow);
+        }
     }
 
-    private static ConfigValue durationValue(String where, Duration value, String origin) {
-        try {
-            return ConfigValueFactory.fromAnyRef(value.toNanos() + "ns", origin);
-        } catch (ArithmeticException overflow) {
-            // Typesafe Config's getDuration() returns Duration.ofNanos(long), so a duration
-            // that overflows long nanoseconds cannot be represented as a HOCON duration.
-            throw new ConfigValidationException(where + " is out of range (" + origin + "): "
-                    + value, overflow);
-        }
+    private static ConfigValue durationValue(Duration value, String origin) {
+        return ConfigValueFactory.fromAnyRef(value.toNanos() + "ns", origin);
     }
 
     private static ConfigValue memoryBlock(MemoryConfig memory, String origin) {

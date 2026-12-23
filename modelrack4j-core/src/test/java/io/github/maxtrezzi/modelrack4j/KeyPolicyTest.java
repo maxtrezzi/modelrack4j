@@ -400,8 +400,8 @@ class KeyPolicyTest {
                     .forAll(ConfigKey.TIMEOUT, KeyRule.force(Duration.ofDays(365_000))).build(),
                     block("SL", "m", "")))
                     .isInstanceOf(ConfigValidationException.class)
-                    .hasMessageContaining("llm.SL.timeout is out of range")
-                    .hasMessageContaining("key rule #1");
+                    .hasMessageContaining("llm.SL.timeout is out of range, was PT8760000H")
+                    .hasMessageContaining("(set by key rule #1 of");
             assertThatThrownBy(() -> registry(KeyPolicy.builder()
                     .forAll(ConfigKey.BASE_URL, KeyRule.force("   ")).build(),
                     block("SL", "m", "")))
@@ -793,8 +793,21 @@ class KeyPolicyTest {
             assertThat(lines).hasSize(5);
             assertThat(lines.get(1))
                     .contains("llm.SL.timeout = \"61s\"")
-                    .contains("is replaced with PT1M")
-                    .doesNotContain("ns");
+                    .contains("is replaced with \"60s\" by");
+        }
+
+        @ParameterizedTest
+        @CsvSource({"PT1M, 60s", "PT1H, 3600s", "PT1.5S, 1500ms", "PT0.0000015S, 1500ns"})
+        @DisplayName("a forced timeout is printed as a value the file accepts")
+        void aForcedTimeoutIsPrintedAsTheFileWouldWriteIt(Duration forced, String printed) {
+            KeyPolicy policy = KeyPolicy.builder()
+                    .forAll(ConfigKey.TIMEOUT, KeyRule.force(forced)).build();
+            assertThat(warnings(apply(policy, "provider = p, timeout = 7s"))).singleElement()
+                    .asString()
+                    .contains("llm.SL.timeout = \"7s\"")
+                    .contains("is replaced with \"" + printed + "\" by");
+            // Copied into the file, it is the same value, so there is nothing left to say.
+            assertThat(warnings(apply(policy, "provider = p, timeout = " + printed))).isEmpty();
         }
 
         @Test

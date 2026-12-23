@@ -7787,6 +7787,24 @@ ADR-0069 is `Accepted` with these answers, and ADR-0006's status line names the 
     `Duration` with `Duration.toString()` (e.g. `PT1M`) instead of nanoseconds, and
     `ConfigKey.durationValue` includes `llm.<name>.timeout` when `toNanos()` overflows.
 
+- **Fourth review, 2026-12-23**, of the third one's commit:
+  - **`PT1M` in the log could not be copied into the file.** HOCON refuses it with `Could not
+    parse time unit 'M'`, while the nanoseconds it replaced were accepted. The `WARN` now prints
+    the forced value as `"60s"`, `"1500ms"` or, below a millisecond, `"1500ns"`, and a test puts
+    the printed value back in the file. The value given to the parse stays in nanoseconds, as
+    ADR-0069 point 7 says.
+  - **`ConfigKey` had a second constructor and an interface of its own only for the overflow
+    message.** `toHocon` now catches the `ArithmeticException` and has the path already. The
+    message ends in `(set by key rule #1 …)`, like the others. The interface also took
+    `durationValue` out of the mutation run: the total stayed at 351 because `replaced` gained one
+    mutant while `durationValue` lost its only one.
+  - **"Always something about the text"** was said of `ConfigValidationException` in the manual and
+    in its Javadoc. A rule can give an invalid value, or remove a key the provider needs, and then
+    the text is correct. Measured with `force(3.0)` on `TEMPERATURE` and a `store()` of a valid
+    text. Both places now name the exception.
+  - **The fifth survivor of the second review was dated wrong**, as found before that review. It
+    was in `attributeProviderRefusal`, which that review added.
+
 #### Mutation tests, 2026-12-21 and 2026-12-23
 
 PIT on the new and changed classes with the module's own configuration and `-DtargetClasses`
@@ -7813,13 +7831,23 @@ narrowed to them:
   coverage.** The four survivors are the three `hashCode` above and `Optional.empty()` replaced by
   itself in `LlmRegistry.reload`, an equivalent mutant. The two that wrote to SLF4J are killed now,
   and the new `Duration` branch in `KeyPolicy.replaced` is killed by
-  `KeyPolicyTest.Messages.eachTypedComparisonNoticesADifference`. The run before the second review
-  had a fifth survivor that was a real gap: nothing tested a provider's refusal of a block named
-  like a key.
+  `KeyPolicyTest.Messages.eachTypedComparisonNoticesADifference`. The first run of the second
+  review had a fifth survivor that was a real gap: nothing tested a provider's refusal of a block
+  named like a key.
+- **2026-12-23, after the fourth review (the same 12 classes):** **361 mutants, 357 killed (99%),
+  0 without coverage**, with the same four survivors. The new `inHoconUnits` has nine, all killed.
 
 #### Verified
 
-On 2026-12-23, on this branch, after the third review:
+On 2026-12-23, on this branch, after the fourth review:
+
+- `mvn clean verify` from the root: BUILD SUCCESS across all 10 modules, 423 tests, 0 failures, 0
+  compiler warnings in core. Two were skipped, because this run was made as `root` again. Core runs
+  332 tests, of which 61 are in `KeyPolicyTest`.
+- The `KeyRules` example printed the same output as before the change.
+- `build/check-docs.py`: 70 ADRs, no problems found.
+
+Before it, after the third review:
 
 - `mvn clean verify` from the root (non-root user): BUILD SUCCESS across all 10 modules, 419 tests,
   0 failures, 0 skipped, 0 compiler warnings in core. Core runs 328 tests, of which 57 are in

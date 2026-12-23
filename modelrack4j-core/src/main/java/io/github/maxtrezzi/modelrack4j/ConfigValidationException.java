@@ -28,6 +28,11 @@ package io.github.maxtrezzi.modelrack4j;
  * {@link ConfigAccessException} instead, which is not a subclass of this one. The two are
  * separate because the answer differs: invalid text has to be changed, and an unreachable
  * layer has to be retried.
+ *
+ * <p>There is one exception: the cause can be a {@link KeyPolicy} rule that gives an invalid
+ * value, or removes a key the provider needs, although the text is correct. The message then
+ * says {@code set by key rule} or {@code removed by key rule}, and the rule in the
+ * application's code is what has to change.
  */
 public final class ConfigValidationException extends RuntimeException {
 

@@ -381,11 +381,30 @@ public final class KeyPolicy {
         if (key.secret()) {
             return " is set (" + origin + ") and is replaced";
         }
-        String replacement = forcedValue instanceof Duration
-                ? forcedValue.toString()
+        String replacement = forcedValue instanceof Duration duration
+                ? ConfigValueFactory.fromAnyRef(inHoconUnits(duration)).render()
                 : renderValue(key, forced);
         return " = " + renderValue(key, set) + " (" + origin + ") is replaced with "
                 + replacement;
+    }
+
+    /**
+     * Writes a duration as a person would write it in the file.
+     *
+     * @implNote Not {@code Duration.toString()}: whoever reads the log may copy the value into
+     *     the file, and HOCON refuses {@code PT1M}. The value given to the parse stays in
+     *     nanoseconds (ADR-0069, point 7); that is exact but hard to read. It was built before
+     *     this is called, so {@code toNanos()} cannot overflow here.
+     */
+    private static String inHoconUnits(Duration duration) {
+        long nanos = duration.toNanos();
+        if (nanos % 1_000_000_000 == 0) {
+            return nanos / 1_000_000_000 + "s";
+        }
+        if (nanos % 1_000_000 == 0) {
+            return nanos / 1_000_000 + "ms";
+        }
+        return nanos + "ns";
     }
 
     private static String renderValue(ConfigKey<?> key, ConfigValue value) {
