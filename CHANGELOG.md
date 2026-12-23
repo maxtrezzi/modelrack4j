@@ -91,9 +91,36 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   only that specific registration (idempotent, thread-safe, and safe to call from inside a
   listener). **Migration:** source code that ignores the return value compiles without changes;
   bytecode compiled against `0.5.0` or earlier must be recompiled against `0.6.0`.
+- **A block with several mistakes reports the unknown keys first.** A value of the wrong type,
+  such as `timeout = soon`, or a missing `memory.type` used to stop the check, so a misspelled key
+  in the same block was reported only after the first mistake was corrected.
+  `memory { tpye = message-window }` now names `memory.tpye`. Messages about a value inside
+  `memory` or `moderation` now give its full path, for example `memory.max-messages`.
+- **The watcher thread now wakes up once a second**, to check the directories it watches. Before,
+  it slept until a file changed.
 
 ### Fixed
 
+- **Hot reload no longer stops when a watched directory is renamed away and replaced**, as in
+  `mv conf conf.old && mv conf.new conf`. The watcher stayed on the renamed directory, so no later
+  edit was seen, and nothing was logged. The same check notices when a symbolic link on the way to
+  the directory leads somewhere else, for example `current` in `/srv/app/current/llm.conf`
+  ([ADR-0073](docs/adr/0073-check-that-a-watched-path-still-leads-to-the-registered-directory.md)).
+- **A listener or a handler that sets the interrupt flag of the watcher's thread no longer ends
+  hot reload in silence.** The watcher logs a `WARN` and keeps watching. Only `close()` stops it.
+- **Closing a registry while a directory is being registered again no longer logs an `ERROR`**
+  saying that the config watcher stopped.
+- **`store()` refuses every form of `include` through a symbolic link into another directory.**
+  `include"a.conf"`, without a space, and an include with a comment before the file name were not
+  recognised, so the text was accepted and the next reload read a different file. An `include`
+  inside a comment is no longer taken for a real one.
+- **`store()` checks the text with the syntax of the file it goes into.** HOCON text was accepted
+  for an `app.json` or an `app.properties`, and the next reload or start could not read the file.
+- **A `build()` that fails always closes the notifier given to `notifier(...)`.** It stayed open
+  when the failure was an `Error`, such as an `assert` in a custom-properties handler, and when
+  the builder was refused before any layer was read.
+- **A provider factory that wraps another one is no longer refused** with *"each method calls the
+  other"* when both implement only the one-argument `create` methods.
 - **`temperature = NaN` is refused**, with the same message as any value outside 0.0–2.0. HOCON
   reads that text as a number, and up to `0.5.0` it passed the check and reached the provider.
   This applies with or without a policy.
@@ -118,6 +145,26 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   `Long.MAX_VALUE` nanoseconds up to whole milliseconds also overflowed `long` arithmetic. The
   watcher now compares signed remaining durations against the current time and rounds up
   without overflow.
+
+### Security
+
+- **A layer made with `ConfigSource.of(id, text)` no longer prints its text.** Its `toString()`
+  contained the whole text, including an `api-key` written in clear, and printing
+  `registry.sources()` or a `ReloadFailure` prints the layers. It now prints the id and
+  `text=***`. Versions `0.1.0` to `0.5.0` are affected. The library itself never logs this text;
+  if your application prints one of these objects, check its logs.
+
+### Documentation and examples
+
+- **Moderation with a streaming AiService: the pages were wrong.** They said that moderation does
+  not run on the `AiServices` streaming path. With LangChain4j `1.25.0`, a method marked `@Moderate`
+  does send the user's text to the moderation model, and LangChain4j then ignores the answer, so a
+  flagged message is still answered. If you rely on moderation there, ask
+  `bundle.moderationModel()` yourself before you send the message; the reference has the code, under
+  [Providers](docs/manual/part-2-reference.md#providers).
+- **A rejected `store()` was described as a rejected reload.** It calls no `onReloadFailure` listener
+  and logs no `WARN`: it throws. The code has not changed.
+- **`SECURITY.md`** says how to report a vulnerability.
 
 ## [0.5.0] — 2026-12-20
 

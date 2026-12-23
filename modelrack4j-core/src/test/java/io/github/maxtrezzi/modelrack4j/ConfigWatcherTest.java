@@ -21,58 +21,47 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * Deterministic unit tests for {@link ConfigWatcher#waitMillis(long, boolean, long, boolean, long)},
+ * Deterministic unit tests for {@link ConfigWatcher#waitMillis(long, boolean, long, long)},
  * covering {@link System#nanoTime()} wraparound, the {@link Long#MAX_VALUE} timestamp edge, and
  * rounding up without overflow.
  */
 class ConfigWatcherTest {
 
     @Test
-    @DisplayName("returns -1 when neither debounce nor re-registration retry is active")
-    void noActiveDeadlinesReturnsMinusOne() {
-        assertThat(ConfigWatcher.waitMillis(1_000L, false, 0L, false, 0L)).isEqualTo(-1L);
-        assertThat(ConfigWatcher.waitMillis(1_000L, false, 500L, false, 500L)).isEqualTo(-1L);
+    @DisplayName("waits for the directory check alone when no debounce is running")
+    void withoutADebounceOnlyTheCheckCounts() {
+        long now = 10_000_000L;
+
+        // The debounce deadline is earlier, and stale: nothing is pending.
         assertThat(ConfigWatcher.waitMillis(
-                Long.MAX_VALUE, false, Long.MIN_VALUE, false, Long.MAX_VALUE)).isEqualTo(-1L);
+                now, false, now + 1_000_000L, now + 7_000_000L)).isEqualTo(7L);
+        assertThat(ConfigWatcher.waitMillis(
+                now, false, now - 1_000_000L, now + 7_000_000L)).isEqualTo(7L);
     }
 
     @Test
-    @DisplayName("uses only the active deadline when just one of debounce or retry is scheduled")
-    void singleActiveDeadlineIgnoresInactiveOne() {
-        long now = 10_000_000L;
-
-        // retryAt is earlier than debounceDeadline, but hasLost is false.
-        assertThat(ConfigWatcher.waitMillis(
-                now, true, now + 5_000_000L, false, now + 1_000_000L)).isEqualTo(5L);
-
-        // debounceDeadline is earlier than retryAt, but pending is false.
-        assertThat(ConfigWatcher.waitMillis(
-                now, false, now + 1_000_000L, true, now + 7_000_000L)).isEqualTo(7L);
-    }
-
-    @Test
-    @DisplayName("picks the earlier remaining duration when both debounce and retry are active")
-    void bothActivePicksEarlierDeadline() {
+    @DisplayName("picks the earlier of the debounce and the directory check")
+    void aRunningDebouncePicksTheEarlierDeadline() {
         long now = 10_000_000L;
 
         assertThat(ConfigWatcher.waitMillis(
-                now, true, now + 3_000_000L, true, now + 9_000_000L)).isEqualTo(3L);
+                now, true, now + 3_000_000L, now + 9_000_000L)).isEqualTo(3L);
         assertThat(ConfigWatcher.waitMillis(
-                now, true, now + 9_000_000L, true, now + 4_000_000L)).isEqualTo(4L);
+                now, true, now + 9_000_000L, now + 4_000_000L)).isEqualTo(4L);
     }
 
     @Test
     @DisplayName("an expired or due deadline returns 1 ms so WatchService.poll never spins on 0")
     void expiredDeadlineReturnsOne() {
         long now = 50_000_000L;
+        long later = now + 10_000_000L;
 
-        assertThat(ConfigWatcher.waitMillis(now, true, now, false, 0L)).isEqualTo(1L);
-        assertThat(ConfigWatcher.waitMillis(now, false, 0L, true, now)).isEqualTo(1L);
-        assertThat(ConfigWatcher.waitMillis(now, true, now - 1L, false, 0L)).isEqualTo(1L);
-        assertThat(ConfigWatcher.waitMillis(now, true, now - 5_000_000L, false, 0L)).isEqualTo(1L);
-        assertThat(ConfigWatcher.waitMillis(
-                now, true, now + 10_000_000L, true, now - 1L)).isEqualTo(1L);
-        assertThat(ConfigWatcher.waitMillis(0L, true, Long.MIN_VALUE, false, 0L)).isEqualTo(1L);
+        assertThat(ConfigWatcher.waitMillis(now, true, now, later)).isEqualTo(1L);
+        assertThat(ConfigWatcher.waitMillis(now, true, now - 1L, later)).isEqualTo(1L);
+        assertThat(ConfigWatcher.waitMillis(now, true, now - 5_000_000L, later)).isEqualTo(1L);
+        assertThat(ConfigWatcher.waitMillis(now, false, 0L, now)).isEqualTo(1L);
+        assertThat(ConfigWatcher.waitMillis(now, true, later, now - 1L)).isEqualTo(1L);
+        assertThat(ConfigWatcher.waitMillis(0L, true, Long.MIN_VALUE, 1_000L)).isEqualTo(1L);
     }
 
     @Test
@@ -80,12 +69,12 @@ class ConfigWatcherTest {
     void positiveRemainderRoundsUp() {
         long now = 1_000_000_000L;
 
-        assertThat(ConfigWatcher.waitMillis(now, true, now + 1L, false, 0L)).isEqualTo(1L);
-        assertThat(ConfigWatcher.waitMillis(now, true, now + 999_999L, false, 0L)).isEqualTo(1L);
-        assertThat(ConfigWatcher.waitMillis(now, true, now + 1_000_000L, false, 0L)).isEqualTo(1L);
-        assertThat(ConfigWatcher.waitMillis(now, true, now + 1_000_001L, false, 0L)).isEqualTo(2L);
-        assertThat(ConfigWatcher.waitMillis(now, true, now + 2_000_000L, false, 0L)).isEqualTo(2L);
-        assertThat(ConfigWatcher.waitMillis(now, true, now + 2_000_001L, false, 0L)).isEqualTo(3L);
+        assertThat(ConfigWatcher.waitMillis(now, false, 0L, now + 1L)).isEqualTo(1L);
+        assertThat(ConfigWatcher.waitMillis(now, false, 0L, now + 999_999L)).isEqualTo(1L);
+        assertThat(ConfigWatcher.waitMillis(now, false, 0L, now + 1_000_000L)).isEqualTo(1L);
+        assertThat(ConfigWatcher.waitMillis(now, false, 0L, now + 1_000_001L)).isEqualTo(2L);
+        assertThat(ConfigWatcher.waitMillis(now, false, 0L, now + 2_000_000L)).isEqualTo(2L);
+        assertThat(ConfigWatcher.waitMillis(now, false, 0L, now + 2_000_001L)).isEqualTo(3L);
     }
 
     @Test
@@ -97,42 +86,41 @@ class ConfigWatcherTest {
         assertThat(laterWrapped).isNegative();
         assertThat(earlierPositive).isPositive();
 
-        // Debounce wrapped negative (10 ms away), retry still positive (2 ms away): must pick
-        // retry (2 ms), not the numerically smaller wrapped timestamp.
+        // Debounce wrapped negative (10 ms away), check still positive (2 ms away): must pick
+        // the check, not the numerically smaller wrapped timestamp.
         assertThat(ConfigWatcher.waitMillis(
-                now, true, laterWrapped, true, earlierPositive)).isEqualTo(2L);
+                now, true, laterWrapped, earlierPositive)).isEqualTo(2L);
 
-        // Converse: retry wrapped negative (10 ms away), debounce still positive (2 ms away).
+        // Converse: check wrapped negative (10 ms away), debounce still positive (2 ms away).
         assertThat(ConfigWatcher.waitMillis(
-                now, true, earlierPositive, true, laterWrapped)).isEqualTo(2L);
+                now, true, earlierPositive, laterWrapped)).isEqualTo(2L);
 
-        // Single wrapped deadline computes its true positive remaining duration.
-        assertThat(ConfigWatcher.waitMillis(now, true, laterWrapped, false, 0L)).isEqualTo(10L);
-        assertThat(ConfigWatcher.waitMillis(now, false, 0L, true, laterWrapped)).isEqualTo(10L);
+        // A single wrapped deadline keeps its true positive remaining duration.
+        assertThat(ConfigWatcher.waitMillis(now, false, 0L, laterWrapped)).isEqualTo(10L);
     }
 
     @Test
-    @DisplayName("a valid deadline equal to Long.MAX_VALUE is waited on rather than treated as"
-            + " absent")
-    void deadlineEqualToLongMaxValueIsNotASentinel() {
+    @DisplayName("a deadline equal to Long.MAX_VALUE is waited on like any other")
+    void deadlineEqualToLongMaxValueIsNotSpecial() {
         long now = Long.MAX_VALUE - 3_000_000L;
 
-        assertThat(ConfigWatcher.waitMillis(now, true, Long.MAX_VALUE, false, 0L)).isEqualTo(3L);
-        assertThat(ConfigWatcher.waitMillis(now, false, 0L, true, Long.MAX_VALUE)).isEqualTo(3L);
+        assertThat(ConfigWatcher.waitMillis(now, false, 0L, Long.MAX_VALUE)).isEqualTo(3L);
         assertThat(ConfigWatcher.waitMillis(
-                now, true, Long.MAX_VALUE, true, Long.MAX_VALUE)).isEqualTo(3L);
+                now, true, Long.MAX_VALUE, Long.MAX_VALUE)).isEqualTo(3L);
     }
 
     @Test
-    @DisplayName("rounding up a remaining duration near Long.MAX_VALUE does not overflow")
+    @DisplayName("a debounce near Long.MAX_VALUE nanoseconds neither overflows nor hides the"
+            + " directory check")
     void maxLongRemainingDoesNotOverflow() {
         // Duration.ofNanos(Long.MAX_VALUE) is accepted by debounce validation, so remaining can
         // reach Long.MAX_VALUE. Adding 999_999 before dividing overflowed to a negative value.
-        assertThat(ConfigWatcher.waitMillis(0L, true, Long.MAX_VALUE, false, 0L))
+        assertThat(ConfigWatcher.waitMillis(0L, true, Long.MAX_VALUE, Long.MAX_VALUE))
                 .isEqualTo(9_223_372_036_855L);
-        assertThat(ConfigWatcher.waitMillis(0L, true, Long.MAX_VALUE - 999_998L, false, 0L))
+        assertThat(ConfigWatcher.waitMillis(
+                0L, true, Long.MAX_VALUE - 999_998L, Long.MAX_VALUE))
                 .isEqualTo(9_223_372_036_854L);
-        assertThat(ConfigWatcher.waitMillis(0L, true, Long.MAX_VALUE, true, 2_000_000L))
+        assertThat(ConfigWatcher.waitMillis(0L, true, Long.MAX_VALUE, 2_000_000L))
                 .isEqualTo(2L);
     }
 }

@@ -26,8 +26,10 @@ package io.github.maxtrezzi.modelrack4j;
  *   <li>{@link UnknownConfigurationException} — a requested configuration name is not present</li>
  * </ul>
  *
- * <p>Catching this type handles every library-defined exception in one place, and switching over
- * the permitted types is exhaustive. {@link ConfigValidationException} and
+ * <p>Catching this type handles every library-defined exception in one place. An application
+ * compiled for Java 21 or later can also switch over the four types without a {@code default}
+ * branch, because the compiler knows there is no fifth; Java 17, which this library is built for,
+ * has no such {@code switch}. {@link ConfigValidationException} and
  * {@link ConfigAccessException} remain unrelated siblings beneath it: catching one never catches
  * the other (ADR-0053).
  *

@@ -8311,3 +8311,117 @@ On 2026-12-23, on this branch (OpenJDK 21.0.13.0.3, Maven 3.9.15):
 - `python3 build/check-docs.py`: checked 72 ADRs and 88 tracked markdown files, no problems
   found.
 - No live API run. Nothing in this entry calls a paid provider.
+
+### P69 — Review after the refactorings
+
+**Status:** Done — target 0.6.0 · **Branch:** `task/p69-review-after-the-refactorings` ·
+**Raised by:** the owner, on 2026-12-23, asking for a general check of the code after P63–P68;
+then *"Correggi tutto"* on its findings
+
+One branch for the whole batch, as `docs/tasks/README.md` allows: every item came out of one
+review.
+
+#### What was found
+
+P64–P68 had introduced no wrong behaviour. Items 1 to 9 below were already in `0.5.0`;
+each was reproduced by running code before it was fixed.
+
+1. **A credential in `toString()`.** `FixedConfigSource` is a record, so its generated `toString()`
+   printed the whole text of the layer, and `registry.sources()` and `ReloadFailure` print their
+   layers. ADR-0047 had covered `LlmConfig` only. `0.1.0` to `0.5.0` are affected.
+2. **Hot reload ended in silence when the watched directory was renamed away and replaced.** The
+   registration follows the inode. The related limit, a `current` link that changes target, was
+   documented; this one was not. Both are closed by ADR-0073.
+3. **An interrupt flag ended the watcher thread with no log.** A listener calling
+   `Thread.currentThread().interrupt()` was enough, and `SnapshotLoader` restores the flag itself
+   when a handler throws `InterruptedException`.
+4. **A false `ERROR`, *"config watcher stopped"*, on a normal close** that met a directory being
+   registered: `ClosedWatchServiceException` was caught around `take()` and `poll()` only.
+5. **The `include` guard of a store missed `include"a.conf"`** and an include with a comment before
+   the name. The expression had been corrected once already, so it is gone: `IncludeDetector` asks
+   the parser. It also stops refusing an include inside a comment.
+6. **A staged file was always `.conf`**, so HOCON was validated and written into an `app.json` or an
+   `app.properties`, which the next reload could not read. Found while fixing item 5.
+7. **`DefaultCreate` refused a factory that wraps another one** when both are of the one-argument
+   kind. Its flag was per thread, and its `@implNote` said a second entry could only be the loop.
+8. **`build()` closed the caller's notifier on a `RuntimeException` only.** An `AssertionError` from
+   a handler left it open. So did a builder refused before any layer was read, such as
+   `watch(true)` together with `notifier(...)`. One `catch` around the whole method covers both.
+9. **An unknown key was hidden by a value of the wrong type**, and by a missing `memory.type`:
+   `memory { tpye = message-window }` said that `memory.type` was missing. `BlockReader` now
+   collects every failure, not only the missing values. `memory = 5` gets a message like the one of
+   `moderation`.
+10. **Smaller things.** An assertion inside a `finally` in `ConfigSourceTest`, added by P67.
+    `ModelrackException`'s Javadoc promised an exhaustive `switch` without saying Java 21, also P67.
+    `GlmProviderFactory` credited its 16-byte minimum to RFC 7518, which asks for 32: the number is
+    the Zhipu client's, whose `AuthorizationUtils` declares its algorithm with 128 bits.
+    `LlmConfig.buildMemory` dropped the cause. The reference did not name `BlockScope`'s methods or
+    `LlmConfig.fromBlock`.
+
+**ADR-0049 repeats the RFC 7518 sentence and stays as it is**, because an accepted ADR's body is
+frozen. The threshold it decides is right: 15 bytes are refused by the provider and 16 pass.
+
+#### The user documentation, checked against the code
+
+The owner then asked for an assessment of the documentation, and for its findings to be corrected on
+this branch. The README, the manual, the catalogue, `CONTRIBUTING.md` and the CHANGELOG were read end
+to end; every `hocon` block was loaded through the library, every complete Java snippet compiled, and
+the offline tutorial steps run. Those agreed with the pages. What did not was prose:
+
+- **Moderation on the `AiServices` streaming path does run.** The README and the reference said it
+  does not, on the strength of upstream issue #2779. A probe on `1.25.0`, with a streaming model and a
+  moderation model of its own and a method marked `@Moderate`: `moderate` is called once, the flagged
+  answer is ignored, and the reply completes; the blocking path throws `ModerationException`. So the
+  user's text is sent, which the old sentence denied. Upstream closed the issue as *not planned* on
+  2026-03-06. `milestones.md` (M2) keeps the old wording, as the record of that day.
+- **A rejected `store()` neither logs nor calls `onReloadFailure`.** The README's logging section and
+  the reference's reload guarantees said or implied that it does both. The Javadoc was right.
+- **The tutorial's Jackson line failed as written**: its record has no `@JsonProperty`, so
+  `prompt-id` is an `UnrecognizedPropertyException`.
+- **The notes on what `0.5.0` lacks were incomplete**, and this branch had made the README's one
+  false. The one that mattered said that `ConfigSource.of(...)` hides its text, which `0.5.0` prints.
+  **At the release of `0.6.0`, remove these notes**: the README's status box, the tutorial's box under
+  *Key rules*, and the reference's box at the top. The sentence about `0.5.0` beside
+  `LlmConfig.toString()` stays.
+- **The catalogue promised a live test "at every release"** for a provider module, and GLM's was not
+  run for `0.5.0` (P61). It now says "on the date shown".
+- Two wrong counts in the reference, and a sentence saying that five exception types were all the
+  library throws, on a page that names three JDK ones.
+
+Added: `SECURITY.md`; the reference's contents table now reaches *Key rules*, *Storing a layer back*
+and the other sections it left out; the factory methods of `ConfigSource` in one table; the watcher's
+two limits in the README and in *Troubleshooting*; links to the Javadoc on javadoc.io. Nine table
+cells of the reference held more than 60 words, and now none does. Notes meant for whoever maintains
+the code, and links to `P6` and `P58`, left the user pages.
+
+**Not done, and each its own item if the owner wants it:** a shorter README (about 7,500 words, of
+which 23% stand word for word in the reference, counted in runs of seven words or more), and a page
+on testing an application without calling a provider.
+
+**`SECURITY.md` relies on a repository setting**, *Private vulnerability reporting*, which the owner
+turned on on 2026-12-23. With it off, the link in that page leads nowhere. To read it:
+`gh api repos/maxtrezzi/modelrack4j/private-vulnerability-reporting`.
+
+#### Verified
+
+On 2026-12-23 (Temurin 25.0.3, Maven 3.9.16, AMD Ryzen 7 7840HS, Pop!_OS 24.04):
+
+- `mvn clean install`, ten modules: BUILD SUCCESS, **525 tests** (424 in core, 380 before), none
+  failed or skipped, no `javac` or Javadoc warning.
+- **The new tests against the old code** (`dev`'s sources, the new test classes): 32 failures and
+  errors, and every one is a new test. The test of item 4 cannot fail there, because the old watcher
+  registered at another moment; it was checked by moving the new `catch` back around the wait, and
+  it failed five times out of five.
+- **The four classes of tests that watch or write files, six more times**, three at once: all green.
+- **PIT on core**: 548 mutants, 537 killed or timed out, 10 survived, 1 not covered. Known from P68:
+  `reload:506`, two `BlockReader.record` calls, the uncovered cleanup in
+  `WritableFileConfigSource.stage`. New and equivalent: five values that `LlmConfig` returns after
+  refusing a block, which nobody reads because `rethrowFirstFailure` throws first. New and real: the
+  condition that decides when `DefaultCreate` clears its thread-local, now covered by
+  `ModelListenersTest.theGuardOutlivesANestedCall`; a second run on that class kills it. The last
+  one removes the `ThreadLocal.remove()` itself, which only leaves an empty queue on the thread.
+- **One directory check costs about 10 µs** (`toRealPath` and one read of attributes, three rounds
+  of 200,000, on ext4 on NVMe). One machine is not a benchmark.
+- The five free examples exit 0. `python3 build/check-docs.py`: no problems.
+- Not run: `-Pintegration` and the examples that call a paid API. Nothing here changes what is sent
+  to a provider. Windows and macOS were not tried either; ADR-0073 says what that leaves open.

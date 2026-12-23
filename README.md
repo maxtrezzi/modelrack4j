@@ -46,9 +46,12 @@ starts from nothing, and a [reference](docs/manual/part-2-reference.md) for ever
 **Status: `0.5.0`, on Maven Central.** The API is 0.x and may still
 change in a minor release; see [CHANGELOG.md](CHANGELOG.md).
 
-> **One part of this page is ahead of the release.** [Key rules](#key-rules) — `KeyPolicy`,
-> `policyEffects()` and the `KeyRules` example — arrive in `0.6.0`, which is not published yet.
-> They are not in `0.5.0`. Everything else here is.
+> **Two parts of this page are ahead of the release.** They arrive in `0.6.0`, which is not
+> published yet, and they are not in `0.5.0`:
+>
+> - [Key rules](#key-rules) — `KeyPolicy`, `policyEffects()` and the `KeyRules` example;
+> - in [What the watcher handles](#what-the-watcher-handles), the row about a watched directory
+>   that is replaced, or a link to it that is switched.
 
 ---
 
@@ -365,7 +368,7 @@ Each one demonstrates a single claim from [Why](#why) rather than the library in
 | [`LocalDevelopment`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/LocalDevelopment.java) | One production file on OpenAI, unchanged, and a development file above it that moves the same model to a local Ollama server and removes the key; then the production file alone, which on a machine without `OPENAI_API_KEY` is refused and says why | **free, no API key**; one request to your own Ollama server, if one is running |
 | [`ProviderSwap`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/ProviderSwap.java) | The same call site answered by Anthropic, then by OpenAI, after a file edit | two requests |
 | [`ConsoleChat`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/ConsoleChat.java) | An interactive menu of every configured model; edit the file while it runs and the menu changes; `/tools` answers through an `AiServices` proxy with a `@Tool` method, rebuilt on the current bundle each turn | a conversation; **free** with [`local-models.conf`](modelrack4j-examples/src/main/resources/local-models.conf) |
-| [`ThreeModelCouncil`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/ThreeModelCouncil.java) | The scenario above: every configured model answers the questions you type, no provider branch in the code | one request per model per question; **free** with `local-models.conf` |
+| [`ThreeModelCouncil`](modelrack4j-examples/src/main/java/io/github/maxtrezzi/modelrack4j/examples/ThreeModelCouncil.java) | Several models used together: every configured model answers the questions you type, no provider branch in the code | one request per model per question; **free** with `local-models.conf` |
 
 **No key at all?** Start Ollama, pull a model (`ollama pull llama3.2`), and give ConsoleChat or
 ThreeModelCouncil the file of local models. It has two blocks for the same server: one through
@@ -430,7 +433,7 @@ are secondary.
 
 If you use a DI container, inject the **registry**, not a `ChatModel`.
 
-**The same trap, one step out:** if you keep state of your own indexed by configuration name —
+**The same mistake with your own data:** if you keep state of your own indexed by configuration name —
 a chat history, a cache, a session — remember that a `store()` fires no listener. The caller
 made the change and is handed the result, so clean-up written only inside `onReload` runs for a
 file edit and not for your own editor: the name disappears, its state does not, and reusing the
@@ -623,16 +626,12 @@ llm {
 }
 ```
 
-That works, and the detail is load-bearing: all layers are **merged first and resolved
-exactly once**. `${ANTHROPIC_API_KEY}` in the lower layer is never resolved, because the
-higher layer cleared that key with `null` before resolution ran. If instead you resolve each file as
-you parse it — the obvious implementation — this fails, because the substitution is
-evaluated while the overriding layer is still invisible. It has its own regression suite.
+That works because all layers are **merged first and resolved exactly once**.
+`${ANTHROPIC_API_KEY}` in the lower layer is never resolved, because the higher layer cleared
+that key with `null` before resolution ran.
 
 Substitutions also see the merged result, so a lower layer may refer to a key only a higher
 layer defines.
-
----
 
 ### Layers that are not files
 
@@ -672,11 +671,13 @@ the previous configuration comes back and the call throws. A store raises no rel
 the caller already knows what changed, and is given it as the return value. The target has to
 be a `WritableConfigSource`, which is the interface above plus a `write(String)` method;
 `ConfigSource.ofWritableFile(path)` gives you one for a file, and `registry.writableSources()`
-hands back the layers you may write, so code that is handed only the registry can find the
-target instead of having the reference threaded through to it. Where more than one writer is
+hands back the layers you may write, so code that receives only the registry can find the
+target by itself. Where more than one writer is
 possible, `storeIfUnchanged(layer, base, newText)`
 refuses instead of erasing somebody else's change. See
 [Storing a layer back](docs/manual/part-2-reference.md#storing-a-layer-back).
+
+---
 
 ## Hot reload
 
@@ -741,8 +742,8 @@ Core logs through **`slf4j-api`** and ships no binding — add your own (Logback
 whatever you already use), or SLF4J prints its no-provider notice and everything below is
 discarded.
 
-These are logged on whichever thread caused them — the watcher's, or your own call to
-`reload()` or `store()`:
+These are logged on the thread that caused them — the watcher's, or the one that called
+`reload()`:
 
 - **A rejected reload**, at `WARN` from `io.github.maxtrezzi.modelrack4j.LlmRegistry`, with
   the cause. Your `onReloadFailure` listeners are told as well, and a rejection that came
@@ -753,6 +754,9 @@ These are logged on whichever thread caused them — the watcher's, or your own 
 - **An `onReload` or `onReloadFailure` listener that threw**, at `ERROR`. The reload itself is
   unaffected. Nothing else reports this: the exception is caught so that one bad listener
   cannot stop the others.
+
+A `store()` that is refused does neither: it logs no rejection and calls no listener. It throws,
+and its caller has the exception.
 
 The reference has [the full table](docs/manual/part-2-reference.md#logging), including what
 [key rules](#key-rules) and writing a layer back log.
@@ -769,6 +773,9 @@ gives you.
 | A burst of events from one save | ✅ collapsed by the debounce |
 | Kubernetes ConfigMap symlink swap | ✅ the symlink's own directory is watched, and no event in that swap is named after your config file |
 | A watched directory deleted and recreated | ✅ re-registered, retried once a second |
+| A watched directory renamed away and replaced, or a symbolic link on the way to it that is switched to another directory | ✅ noticed by a check that runs once a second |
+| Your configured file is a symbolic link into **another** directory, and you edit the file it points at | ❌ no event reaches the watched directory: replace the link, or configure the real path |
+| On Windows, a watched directory renamed away and replaced | ❌ Java gets no identifier for a directory there, so the replacement is not noticed |
 
 ### Latency
 
@@ -864,11 +871,14 @@ blocks above, ready for `./run-chat.sh`.
 
 Three provider notes worth knowing before you hit them:
 
-- **Moderation is ignored on the `AiServices` streaming path.** That is upstream LangChain4j
-  behaviour ([#2779](https://github.com/langchain4j/langchain4j/issues/2779)), not something
-  this library can fix — it only builds the objects. If you configure `streaming = true`
-  together with `moderation.enabled = true` and then wire the bundle into `AiServices`,
-  moderation will not run on that path.
+- **Moderation blocks nothing on the `AiServices` streaming path.** With `streaming = true`,
+  `moderation.enabled = true` and an AiService method marked `@Moderate`, LangChain4j 1.25.0
+  sends the user's text to the moderation model and then ignores the answer, so a flagged
+  message is still answered. This library only builds the objects, so it cannot change that, and
+  LangChain4j closed the report as *not planned*
+  ([#2779](https://github.com/langchain4j/langchain4j/issues/2779)). To moderate a streamed
+  chat, call `bundle.moderationModel()` yourself before you send the message, as `ConsoleChat`
+  does.
 - **GLM has no whole-call timeout.** Its client's `callTimeout` and `writeTimeout` are
   deprecated and marked for removal upstream, so the schema's single `timeout` is applied to
   connect and read only.
@@ -974,8 +984,8 @@ arrives through an AiService whose `@Tool` method was called on the way.
 
 Two things to know about this path. RAG needs one object the library does not configure — an
 `EmbeddingModel`, which is not in v1: build it yourself and pass it to your retriever, while
-the chat model still comes from the bundle. And LangChain4j ignores moderation on the
-`AiServices` streaming path — see [Providers](#providers).
+the chat model still comes from the bundle. And on the `AiServices` streaming path LangChain4j
+ignores what the moderation model answers — see [Notes](#notes).
 
 ---
 
@@ -1019,10 +1029,13 @@ CI runs JDK 17 (the floor), 21 and 25.
 
 - **[`docs/manual/`](docs/manual/README.md)** — the manual: a tutorial built on the runnable
   examples, then a reference for the schema, the API, reload semantics and troubleshooting.
+- **[Javadoc](https://javadoc.io/doc/io.github.maxtrezzi/modelrack4j-core)** — of the published
+  releases, on javadoc.io.
 - **[`docs/adr/`](docs/adr/README.md)** — why the library is shaped this way. Every design
   constraint above has an ADR behind it with the alternatives that were rejected.
 - **[`docs/tasks/`](docs/tasks/README.md)** — what is done and what is next.
 - **[CHANGELOG.md](CHANGELOG.md)** — Keep a Changelog, SemVer, 0.x until the API settles.
+- **[SECURITY.md](SECURITY.md)** — how to report a vulnerability.
 
 ## License
 

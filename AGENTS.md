@@ -473,6 +473,11 @@ load-bearing:
   refused, and only on the validating path: a plain `WritableConfigSource.write` validates
   nothing and must not inherit the refusal. Resolve the destination **once**, in `stage()`,
   and carry it to the commit — resolving again lets a ConfigMap swap the link in between.
+  **Whether the text has an include is asked of the parser** (`IncludeDetector`), never of a
+  regular expression: the one that was there missed `include"a.conf"`, and it had already been
+  corrected once. The staged file also takes the *configured* path's extension, because Typesafe
+  Config picks the syntax from it: always `.conf` meant HOCON validated into an `app.json` that
+  the next reload could not parse (P69).
 
 **Core dependency isolation (ADR-0005, amended by ADR-0020 and then ADR-0028).**
 `modelrack4j-core` declares exactly four compile dependencies: `langchain4j-core`,
@@ -578,7 +583,8 @@ one-argument method as a call to the two-argument one, as the Javadoc advises, a
 override the latter, makes the pair call each other, and the compiler accepts it. Unguarded it
 was a `StackOverflowError` — a `VirtualMachineError`, which even the watcher loop does not
 catch; the guard turns it into an `IllegalStateException` that names the
-method (P59).
+method (P59). It compares the factory, by identity, **and** the method: one flag per thread also
+refused a factory that wraps another one, where a default inside a default is legitimate (P69).
 
 **A block's custom properties are text in `LlmConfig` and an object on `LlmBundle`
 (ADR-0055).** The `custom-properties` sub-block is rendered from the merged configuration with
@@ -618,14 +624,16 @@ asked for; the unknown keys are the leaf paths of `entrySet()` it never touched,
 under `custom-properties`. **Never replace that with a declared `Set<String>`**: it is the
 obvious implementation and it reintroduces the same silent drift with the sign reversed — add a
 key to the parse, forget the list, and every file using that key is rejected. Two details that
-look incidental and are not: a required value is *collected* rather than thrown on, so the
-recorded set is complete even when the block is invalid — otherwise a misspelled `model-name`
-would report every key after it as unknown — and `rethrowFirstMissing` reproduces the original
-failure by asking Typesafe Config again, because the tutorial prints that message as real
-output three times.
+look incidental and are not: **nothing in the parse may throw** — a missing value, a value of the
+wrong type and a refusal of the parse's own (`BlockReader.refuse`) are all *collected*, so the
+recorded set is complete even when the block is invalid; until P69 a wrong type and a missing
+`memory.type` threw at once and hid the misspelling that had caused them — and
+`rethrowFirstFailure` throws the exception Typesafe Config itself raised, because the tutorial
+prints that message as real output three times. `askForTheKeysOfEveryType` is not the declared
+set in disguise: it is read only for a block that is refused anyway.
 
 **`memory` defers `MemoryConfig` construction until after `requireNoUnknownKeys` and
-`rethrowFirstMissing` (P64).** `readMemory` collects every key and returns a
+`rethrowFirstFailure` (P64).** `readMemory` collects every key and returns a
 `Supplier<Optional<MemoryConfig>>` whose `buildMemory` helper runs only once unknown-key and
 missing-key checks have passed. That prevents `MemoryConfig`'s constructor range check
 (*"max-messages must be greater than 0, was 0"*) from firing before `requireNoUnknownKeys` can
@@ -633,7 +641,7 @@ name a misspelling such as `max-mesages` or a stray key beside an invalid bound 
 ADR-0056 exists to prevent, and which the reference promises is handled *"at every depth"* —
 and lets `buildMemory` attach `llm.<name>` and the value's origin to range failures. Do not
 construct `MemoryConfig` eagerly inside `readMemory`. A key belonging to the *other* variant is
-asked for on purpose, in `requireNotSetForType`, so that a documented key is refused in its own
+asked for on purpose, in `refuseIfSetForType`, so that a documented key is refused in its own
 words instead of being reported as one the library does not know.
 
 **An empty configuration is valid and `null` never removes one (ADR-0057, ADR-0058).** No `llm`
@@ -655,7 +663,9 @@ in its constructor/loader — invalid configs unrepresentable.
 bundle — and `LlmBundle` carries the config, so it leaks the same way. Only `toString()` is
 redacted: moving the redaction into `equals` would make a rotated key a configuration change
 that never reloads, which is why one test asserts both halves at once. The same reasoning
-already guards `ConfigSource.id()`, which the library itself prints.
+already guards `ConfigSource.id()`, which the library itself prints, and `FixedConfigSource`,
+whose generated `toString()` printed the whole text of the layer until P69. **A new record that
+holds a layer's text or a resolved value needs its own `toString()`.**
 
 **Holder API is primary (ADR-0009); reload listeners unsubscribe via `ListenerRegistration`
 (ADR-0072).** `registry.get(name)` always returns the current bundle; listeners are optional
@@ -668,9 +678,21 @@ away to `list.remove(listener)`: that breaks isolation and idempotency when the 
 instance is registered twice.
 
 **Watching directories, not files (ADR-0013, symlink strategy reversed by ADR-0024).**
-`WatchService` registers on directories: watch the deduplicated set of parent directories,
-treat ENTRY_CREATE and ENTRY_MODIFY identically (editors write via temp-file-then-rename),
-debounce ~300 ms, and re-register when a watched directory is lost.
+`WatchService` registers on directories: watch each parent directory once,
+treat ENTRY_CREATE and ENTRY_MODIFY identically (editors write via temp-file-then-rename), and
+debounce ~300 ms.
+
+**A registration follows the directory, not the path, so once a second the path is resolved again
+and compared with what was registered (ADR-0073).** `mv conf conf.old && mv conf.new conf` leaves
+the `WatchKey` valid and sends no event; before P69 hot reload simply ended there, with nothing
+logged. The comparison is real path **and** `fileKey()`: the path alone does not change in that
+case. `ConfigWatcher.group` therefore groups by the path as configured — grouping by the resolved
+directory fixes the groups at the start, which is what used to hide a switched `current` link —
+and two groups may hold one `WatchKey`, so an event is offered to both and the key is cancelled
+only when neither holds it. Two more things on that thread are deliberate: an
+`InterruptedException` is logged and ignored, because only `close()` may stop the watcher and the
+flag comes from application code; and `ClosedWatchServiceException` is caught around the whole
+loop, because registering throws it too.
 
 **Register on the directory containing the configured path itself — the symlink, when it is
 one — and NEVER on the resolved real path's directory.** Resolution still happens, to read
@@ -678,10 +700,8 @@ the file and to detect that it changed, but never to choose what to watch. The T
 spike refuted the opposite instruction, which this file carried for months: resolving to the
 real path cannot see a Kubernetes ConfigMap swap the link target. The filename filter is
 conditional on that — filter by filename for a plain file, but for a symlinked one accept
-*any* event in the directory, then re-resolve and compare. `ConfigWatcher.group` still resolves
-the *parent* directory with `toRealPath()` to deduplicate registrations, so swapping a symlink
-on a parent or ancestor directory itself is not detected — only edits or symlink swaps inside
-the watched directory are.
+*any* event in the directory, then re-resolve and compare. An in-place edit of the file such a
+link points at, in another directory, is still not seen.
 
 macOS `WatchService` is polling-based internally. Its latency is measured on Linux only and
 the gap is stated rather than papered over; do not substitute a plausible figure.

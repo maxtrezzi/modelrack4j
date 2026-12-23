@@ -35,7 +35,7 @@ duplicates of it:
 |---|---|
 | [`docs/adr/`](../adr/README.md) | *Why* is it built this way? What was rejected? |
 | [`docs/tasks/`](../tasks/README.md) | What is done, what is next, what is waiting on a decision? |
-| [`README.md`](../../README.md) | What is this, in five minutes? |
+| [`README.md`](../../README.md) | What is this, do I need it, and how do I start? |
 
 Where the manual and an ADR disagree about a *decision*, the ADR is authoritative and the
 manual has drifted — please report it.

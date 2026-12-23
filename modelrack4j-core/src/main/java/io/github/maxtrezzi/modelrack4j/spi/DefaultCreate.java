@@ -15,6 +15,8 @@
  */
 package io.github.maxtrezzi.modelrack4j.spi;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.function.Supplier;
 
 /**
@@ -32,8 +34,18 @@ import java.util.function.Supplier;
  */
 final class DefaultCreate {
 
-    /** Whether a two-argument default is already running on this thread. */
-    private static final ThreadLocal<Boolean> ACTIVE = ThreadLocal.withInitial(() -> false);
+    /**
+     * One two-argument default that is running.
+     *
+     * @param factory the factory it was called on
+     * @param method the method's name
+     */
+    private record Call(ProviderFactory factory, String method) {
+    }
+
+    /** The two-argument defaults running on this thread, innermost first. */
+    private static final ThreadLocal<Deque<Call>> ACTIVE =
+            ThreadLocal.withInitial(ArrayDeque::new);
 
     private DefaultCreate() {
     }
@@ -46,25 +58,32 @@ final class DefaultCreate {
      * @param method the method's name, for the message
      * @param oneArgument the call to the one-argument method
      * @return what the one-argument method returned
-     * @throws IllegalStateException if the one-argument method calls a two-argument default,
-     *     which would otherwise recurse until the stack overflows
-     * @implNote A thread-local flag rather than a depth counter: a legitimate factory never
-     *     enters a default from inside a default, so a second entry on the same thread can only
-     *     be the loop. It is removed in {@code finally}, because the registry builds on a pooled
-     *     watcher thread as well as on the caller's.
+     * @throws IllegalStateException if this same default of this same factory is already
+     *     running on this thread, which would otherwise recurse until the stack overflows
+     * @implNote The factory and the method are both compared, because entering a default from
+     *     inside another one is legitimate: a factory that wraps a second one reaches the
+     *     second one's default from its own. The factory is compared by identity, since a
+     *     wrapper may define an {@code equals} that makes it equal to what it wraps. The
+     *     thread-local is removed with the outermost call, so nothing stays behind on a thread
+     *     the application pools.
      */
     static <M> M delegate(ProviderFactory factory, String method, Supplier<M> oneArgument) {
-        if (ACTIVE.get()) {
+        Deque<Call> active = ACTIVE.get();
+        if (active.stream().anyMatch(
+                call -> call.factory() == factory && call.method().equals(method))) {
             throw new IllegalStateException("Provider factory " + factory.getClass().getName()
                     + " implements " + method + "(LlmConfig) by calling " + method
                     + "(LlmConfig, ModelContext), which it does not override, so each method"
                     + " calls the other. Override the two-argument method.");
         }
-        ACTIVE.set(true);
+        active.push(new Call(factory, method));
         try {
             return oneArgument.get();
         } finally {
-            ACTIVE.remove();
+            active.pop();
+            if (active.isEmpty()) {
+                ACTIVE.remove();
+            }
         }
     }
 }

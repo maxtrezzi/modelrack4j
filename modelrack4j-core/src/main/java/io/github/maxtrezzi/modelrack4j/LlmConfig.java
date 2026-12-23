@@ -236,10 +236,10 @@ public record LlmConfig(
         BlockReader reader = new BlockReader(block);
         try {
             Optional<String> description = optionalString(reader, "description");
-            String provider = reader.requiredString("provider");
+            String provider = reader.string("provider");
             Optional<String> apiKey = optionalString(reader, "api-key");
             Optional<String> baseUrl = optionalString(reader, "base-url");
-            String modelName = reader.requiredString("model-name");
+            String modelName = reader.string("model-name");
             Optional<Double> temperature = reader.has("temperature")
                     ? Optional.of(reader.dbl("temperature"))
                     : Optional.<Double>empty();
@@ -251,12 +251,12 @@ public record LlmConfig(
             boolean moderation = readModeration(name, reader);
             String customProperties = readCustomProperties(name, reader);
 
-            // Before any validating record is built, so that a value the schema does not know
+            // Before any validating record is built, so that a key the schema does not know
             // is named rather than reported as whatever the missing real key or range check
             // would have been. A block that is invalid in both ways is told about the unknown
             // key first, because that is usually what caused the other (ADR-0056).
             reader.requireNoUnknownKeys(name);
-            reader.rethrowFirstMissing();
+            reader.rethrowFirstFailure();
 
             return new LlmConfig(name, description, provider, apiKey, baseUrl, modelName,
                     temperature, timeout, logRequests, logResponses, streaming, memory.get(),
@@ -277,7 +277,6 @@ public record LlmConfig(
      * @param name the configuration name, for the message
      * @param reader the block reader
      * @return whether moderation is enabled
-     * @throws ConfigValidationException if {@code moderation} is present and is not a block
      * @implNote Asking only for {@code moderation.enabled} lets Typesafe Config's
      *     {@code hasPath} return {@code false} when {@code moderation = true}, which then
      *     falls through to {@code requireNoUnknownKeys} and reports {@code moderation} as a
@@ -289,9 +288,10 @@ public record LlmConfig(
         }
         ConfigValue value = reader.value("moderation");
         if (!(value instanceof ConfigObject)) {
-            throw new ConfigValidationException("llm." + name + ".moderation"
+            reader.refuse("llm." + name + ".moderation"
                     + " must be a block, but is of type " + value.valueType()
                     + " (" + value.origin().description() + ")");
+            return false;
         }
         BlockReader moderation = reader.scoped("moderation");
         return moderation.has("enabled") && moderation.bool("enabled");
@@ -303,7 +303,6 @@ public record LlmConfig(
      * @param name the configuration name, for the message
      * @param reader the block reader
      * @return the block as JSON, or {@code "{}"} when the file has none
-     * @throws ConfigValidationException if it is present but is not a block
      * @implNote The library carries this as text and interprets none of it (ADR-0055).
      *     Rendering happens here, beside the parse, so that the recording of which paths the
      *     schema knows sees this one asked for like any other.
@@ -314,9 +313,10 @@ public record LlmConfig(
         }
         ConfigValue value = reader.value(CUSTOM_PROPERTIES);
         if (!(value instanceof ConfigObject properties)) {
-            throw new ConfigValidationException("llm." + name + "." + CUSTOM_PROPERTIES
+            reader.refuse("llm." + name + "." + CUSTOM_PROPERTIES
                     + " must be a block of values, but is of type " + value.valueType()
                     + " (" + value.origin().description() + ")");
+            return EMPTY_CUSTOM_PROPERTIES;
         }
         return withoutClearedKeys(properties).render(ConfigRenderOptions.concise());
     }
@@ -360,7 +360,7 @@ public record LlmConfig(
         try {
             Supplier<Optional<MemoryConfig>> memory = readMemory(name, reader);
             reader.requireNoUnknownKeys(name);
-            reader.rethrowFirstMissing();
+            reader.rethrowFirstFailure();
             return memory.get().orElseThrow();
         } catch (ConfigException e) {
             throw new ConfigValidationException(
@@ -368,37 +368,71 @@ public record LlmConfig(
         }
     }
 
+    /**
+     * Reads the {@code memory} block, leaving the variant to be built once the whole block is
+     * known to be readable.
+     *
+     * @param name the configuration name, for the messages
+     * @param block the block reader, which also collects what is refused here
+     * @return what builds the memory configuration, called only when nothing was refused
+     */
     private static Supplier<Optional<MemoryConfig>> readMemory(String name, BlockReader block) {
         if (!block.has("memory")) {
             return Optional::empty;
         }
+        ConfigValue value = block.value("memory");
+        if (!(value instanceof ConfigObject)) {
+            block.refuse("llm." + name + ".memory must be a block, but is of type "
+                    + value.valueType() + " (" + value.origin().description() + ")");
+            return Optional::empty;
+        }
         BlockReader memory = block.scoped("memory");
         if (!memory.has("type")) {
-            throw new ConfigValidationException(
-                    "llm." + name + ".memory is present but memory.type is missing."
-                            + " Supported values are message-window and token-window");
+            askForTheKeysOfEveryType(memory);
+            memory.refuse("llm." + name + ".memory is present but memory.type is missing."
+                    + " Supported values are message-window and token-window");
+            return Optional::empty;
         }
         String type = memory.string("type");
-        return switch (type) {
+        switch (type) {
             case "message-window" -> {
-                requireNotSetForType(name, memory, type, "max-tokens",
+                refuseIfSetForType(name, memory, type, "max-tokens",
                         "allow-remote-token-counting");
-                int maxMessages = memory.requiredInt("max-messages");
-                yield () -> Optional.of(buildMemory(name, memory, "max-messages",
+                int maxMessages = memory.integer("max-messages");
+                return () -> Optional.of(buildMemory(name, memory, "max-messages",
                         () -> new MemoryConfig.MessageWindow(maxMessages)));
             }
             case "token-window" -> {
-                requireNotSetForType(name, memory, type, "max-messages");
-                int maxTokens = memory.requiredInt("max-tokens");
+                refuseIfSetForType(name, memory, type, "max-messages");
+                int maxTokens = memory.integer("max-tokens");
                 boolean remote = memory.has("allow-remote-token-counting")
                         && memory.bool("allow-remote-token-counting");
-                yield () -> Optional.of(buildMemory(name, memory, "max-tokens",
+                return () -> Optional.of(buildMemory(name, memory, "max-tokens",
                         () -> new MemoryConfig.TokenWindow(maxTokens, remote)));
             }
-            default -> throw new ConfigValidationException("llm." + name + ".memory.type is '"
-                    + type + "' (" + memory.value("type").origin().description() + ")."
-                    + " Supported values are message-window and token-window");
-        };
+            default -> {
+                askForTheKeysOfEveryType(memory);
+                memory.refuse("llm." + name + ".memory.type is '" + type + "' ("
+                        + memory.value("type").origin().description() + ")."
+                        + " Supported values are message-window and token-window");
+                return Optional::empty;
+            }
+        }
+    }
+
+    /**
+     * Records the keys of both memory types as known, for a block whose type says neither.
+     *
+     * @param memory a reader over the {@code memory} sub-block
+     * @implNote Without it {@code memory { tpye = message-window, max-messages = 20 }} would
+     *     report {@code max-messages} as unknown beside {@code tpye}. This is not the declared
+     *     list ADR-0056 refuses: it is read only when the block is refused anyway, so a key
+     *     missing here makes that message longer and never rejects a valid file.
+     */
+    private static void askForTheKeysOfEveryType(BlockReader memory) {
+        memory.has("max-messages");
+        memory.has("max-tokens");
+        memory.has("allow-remote-token-counting");
     }
 
     /**
@@ -412,7 +446,7 @@ public record LlmConfig(
      * @return the validated memory variant
      * @throws ConfigValidationException naming {@code llm.<name>} and the value's origin
      * @implNote Deferring construction until after {@code requireNoUnknownKeys} and
-     *     {@code rethrowFirstMissing} keeps a misspelling or missing key from being masked by
+     *     {@code rethrowFirstFailure} keeps a misspelling or missing key from being masked by
      *     a range failure (ADR-0056), and adds the block name and origin that
      *     {@link MemoryConfig}'s own constructors do not carry.
      */
@@ -422,7 +456,7 @@ public record LlmConfig(
             return variant.get();
         } catch (ConfigValidationException invalid) {
             throw new ConfigValidationException("llm." + name + "." + invalid.getMessage()
-                    + " (" + memory.value(key).origin().description() + ")");
+                    + " (" + memory.value(key).origin().description() + ")", invalid);
         }
     }
 
@@ -433,7 +467,6 @@ public record LlmConfig(
      * @param memory a reader over the {@code memory} sub-block
      * @param type the configured memory type
      * @param inapplicable the keys the other variant uses
-     * @throws ConfigValidationException if any of them is set
      * @implNote Asking for the key is what keeps it out of the closed-schema check, which
      *     would otherwise report it as a key this library does not know and tell the reader to
      *     check the spelling or move it to {@code custom-properties} — all three untrue of a
@@ -441,11 +474,11 @@ public record LlmConfig(
      *     {@code max-messages} beside {@code type = token-window} says two different things,
      *     and the one it does not mean is the one that would be ignored.
      */
-    private static void requireNotSetForType(
+    private static void refuseIfSetForType(
             String name, BlockReader memory, String type, String... inapplicable) {
         for (String key : inapplicable) {
             if (memory.has(key)) {
-                throw new ConfigValidationException("llm." + name + ".memory." + key
+                memory.refuse("llm." + name + ".memory." + key
                         + " does not apply to memory.type = " + type + " ("
                         + memory.value(key).origin().description() + "). Remove it, or change"
                         + " the memory type.");

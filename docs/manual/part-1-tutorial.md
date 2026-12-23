@@ -470,8 +470,6 @@ The subtle part is worth knowing before it causes a problem. All layers are merg
 resolved **once**, at the end. So a `${VAR}` in a lower layer that a higher layer replaces is
 never evaluated — you can ship a `defaults.conf` demanding `${ANTHROPIC_API_KEY}` and override
 that whole key locally with a literal, on a machine where the variable does not exist.
-If instead you resolve each file as you parse it, which is the obvious implementation, that
-same setup fails.
 
 To *remove* something a lower layer set rather than replace it, use `null`:
 
@@ -656,9 +654,15 @@ var registry = LlmRegistry.builder()
 SupportProps props = registry.get("SL").customProperties();
 ```
 
-`parse` is yours, and the library has no opinion about it: a JSON library you already depend on
-— `mapper.readValue(json, SupportProps.class)` with Jackson — or a dozen lines of your own for
-two fields. This tutorial's project has no JSON library, so nothing here adds one for you.
+`parse` is yours, and the library has no opinion about it: a JSON library you already depend on,
+or a dozen lines of your own for two fields. This tutorial's project has no JSON library, so
+nothing here adds one for you.
+
+With Jackson it is `mapper.readValue(json, SupportProps.class)`, after one more step. The key is
+`prompt-id` and the record component is `promptId`, so without help Jackson refuses the text with
+an `UnrecognizedPropertyException`. Either name each key on the record —
+`@JsonProperty("prompt-id") String promptId` — or set the mapper to
+`PropertyNamingStrategies.KEBAB_CASE`.
 
 If `parse` throws, the configuration is rejected — on the first build, and on every reload
 afterwards. In a program of your own, written like the one above, editing the file to
@@ -828,7 +832,7 @@ jdbc.updateConfigText(42, newText);
 registry.reload();   // returns what changed, or nothing if it did not
 ```
 
-The rest behaves exactly as it does for a file, including section 7: an invalid row is
+The rest behaves exactly as it does for a file, including step 7: an invalid row is
 rejected and the previous configuration stays live.
 
 Those two lines have one weakness. If `newText` is invalid, the reload rejects it — but the
@@ -864,3 +868,5 @@ The reference has the details, in
 - **[Part 2 — Reference](part-2-reference.md)** — the complete schema, the full API, what a
   reload guarantees exactly, the provider matrix, and how to add a provider of your own.
 - **[Troubleshooting](part-2-reference.md#troubleshooting)** — symptoms, causes, fixes.
+- **[Javadoc](https://javadoc.io/doc/io.github.maxtrezzi/modelrack4j-core)** — of the published
+  releases.

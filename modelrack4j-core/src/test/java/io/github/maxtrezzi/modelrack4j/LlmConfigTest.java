@@ -166,6 +166,69 @@ class LlmConfigTest {
                         + " Supported values are message-window and token-window");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "memory { tpye = message-window, max-messages = 20 }",
+            "memory { tpye = token-window, max-tokens = 20, allow-remote-token-counting = true }",
+            "memory { type = message-windw, tpye = x, max-messages = 20, max-tokens = 20 }",
+            "memory { type = message-window, tpye = x, max-messages = many }",
+            "memory { type = message-window, tpye = x, max-tokens = 20 }"
+    })
+    @DisplayName("a misspelled key inside memory is named, whatever else is wrong with memory")
+    void misspelledMemoryKeyIsNamedFirst(String memory) {
+        assertThatThrownBy(() -> LlmConfig.fromBlock("SL", block(memory)))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageStartingWith("llm.SL has a key this library does not know:")
+                .hasMessageContaining("\n  memory.tpye (");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "timeout = soon",
+            "streaming = perhaps",
+            "temperature = warm",
+            "memory = 5",
+            "memory { type = sliding-window }",
+            "moderation = true",
+            "moderation { enabled = perhaps }",
+            "custom-properties = 5"
+    })
+    @DisplayName("a value of the wrong type does not hide a misspelled key beside it")
+    void aWrongTypeDoesNotHideAMisspelledKey(String wrong) {
+        // Each of these stopped the parse where it stood, so the misspelling was reported only
+        // after the other mistake had been corrected.
+        assertThatThrownBy(() -> LlmConfig.fromBlock("SL", block(wrong + "\ntemprature = 0.2")))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageStartingWith("llm.SL has a key this library does not know:")
+                .hasMessageContaining("\n  temprature (");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            timeout = soon                                      | 'timeout'
+            streaming = perhaps                                 | streaming has type STRING
+            temperature = warm                                  | temperature has type STRING
+            memory = 5                                          | llm.SL.memory must be a block, but is of type NUMBER (
+            memory { type = message-window, max-messages = x }  | memory.max-messages has type STRING
+            memory { type = {} }                                | memory.type has type OBJECT
+            """)
+    @DisplayName("a value of the wrong type is reported on its own, with its full path")
+    void aWrongTypeIsReportedWithItsPath(String wrong, String expected) {
+        assertThatThrownBy(() -> LlmConfig.fromBlock("SL", block(wrong)))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageContaining(expected);
+    }
+
+    @Test
+    @DisplayName("a memory range failure keeps the failure it came from as its cause")
+    void memoryRangeFailureKeepsItsCause() {
+        assertThatThrownBy(() -> LlmConfig.fromBlock("SL",
+                block("memory { type = message-window, max-messages = 0 }")))
+                .hasCauseInstanceOf(ConfigValidationException.class)
+                .cause()
+                .hasMessage("memory.max-messages must be greater than 0, was 0");
+    }
+
     @Test
     @DisplayName("memory range failures from a block name llm.<name>, and unknown keys win first")
     void memoryRangeFailuresNameBlockAndFollowUnknownKeyChecks() {

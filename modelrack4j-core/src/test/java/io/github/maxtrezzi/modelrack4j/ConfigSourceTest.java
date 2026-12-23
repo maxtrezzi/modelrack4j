@@ -582,6 +582,65 @@ class ConfigSourceTest {
     }
 
     @Test
+    @DisplayName("an Error raised while the bundles are built closes the notifier too")
+    void anErrorWhileBuildingClosesTheSuppliedNotifier() {
+        NoopNotifier notifier = new NoopNotifier();
+        AssertionError raised = new AssertionError("an assert in the application's handler");
+
+        assertThatThrownBy(() -> LlmRegistry.builder()
+                .sources(ConfigSource.of("row#1", block("SL", "m")))
+                .customPropertiesHandler(properties -> {
+                    throw raised;
+                })
+                .notifier(notifier)
+                .build())
+                .isSameAs(raised);
+
+        assertThat(notifier.closed).isTrue();
+    }
+
+    @Test
+    @DisplayName("a build refused before any layer is read closes the notifier too")
+    void aRefusedBuildClosesTheSuppliedNotifier() {
+        NoopNotifier withWatch = new NoopNotifier();
+        assertThatThrownBy(() -> LlmRegistry.builder()
+                .sources(ConfigSource.of("row#1", block("SL", "m")))
+                .watch(true)
+                .notifier(withWatch)
+                .build())
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageContaining("not both");
+        assertThat(withWatch.closed).isTrue();
+
+        NoopNotifier withoutLayers = new NoopNotifier();
+        assertThatThrownBy(() -> LlmRegistry.builder().notifier(withoutLayers).build())
+                .isInstanceOf(ConfigValidationException.class);
+        assertThat(withoutLayers.closed).isTrue();
+    }
+
+    @Test
+    @DisplayName("a source over text never prints the text, wherever the registry reports it")
+    void aTextSourceDoesNotPrintItsText() {
+        String secret = "sk-this-must-not-be-printed";
+        ConfigSource source = ConfigSource.of("row#1", block("SL", "m").replace("\"k\"",
+                '"' + secret + '"'));
+        MutableSource broken = new MutableSource("row#2", "");
+        List<ReloadFailure> failures = new ArrayList<>();
+
+        assertThat(source.toString()).contains("row#1").doesNotContain(secret);
+        try (LlmRegistry<Void> registry = LlmRegistry.builder().sources(source, broken).build()) {
+            assertThat(registry.get("SL").config().apiKey()).hasValue(secret);
+            registry.onReloadFailure(failures::add);
+            broken.store("llm { SL { timeout = soon } }");
+            assertThatThrownBy(registry::reload).isInstanceOf(ConfigValidationException.class);
+
+            assertThat(registry.sources().toString()).contains("row#1").doesNotContain(secret);
+            assertThat(failures).singleElement().asString()
+                    .contains("row#1").doesNotContain(secret);
+        }
+    }
+
+    @Test
     @DisplayName("a supplied notifier drives the reload, and is closed with the registry")
     void aSuppliedNotifierDrivesTheReload() {
         MutableSource row = new MutableSource("row#1", block("SL", "before"));
@@ -792,7 +851,7 @@ class ConfigSourceTest {
     @Test
     @DisplayName("a notifier that fails to start is closed, because nobody else could")
     void aNotifierThatFailsToStartIsClosed() {
-        FailingNotifier notifier = new FailingNotifier(null);
+        FailingNotifier notifier = new FailingNotifier(new IllegalStateException("cannot watch"), null);
 
         assertThatThrownBy(() -> LlmRegistry.builder()
                 .sources(List.of(ConfigSource.of("row#1", block("SL", "m"))))
@@ -808,7 +867,8 @@ class ConfigSourceTest {
     @Test
     @DisplayName("a close that also fails is attached to the start failure, not swallowed")
     void aFailingCloseIsSuppressedRatherThanLost() {
-        FailingNotifier notifier = new FailingNotifier(new IllegalStateException("close broke"));
+        FailingNotifier notifier = new FailingNotifier(new IllegalStateException("cannot watch"),
+                new IllegalStateException("close broke"));
 
         assertThatThrownBy(() -> LlmRegistry.builder()
                 .sources(List.of(ConfigSource.of("row#1", block("SL", "m"))))
@@ -822,26 +882,53 @@ class ConfigSourceTest {
                         .isEqualTo("close broke"));
     }
 
+    @Test
+    @DisplayName("an Error from start closes the notifier, and an Error from close is attached")
+    void anErrorFromTheNotifierIsHandledLikeAnException() {
+        AssertionError startFailure = new AssertionError("start broke");
+        AssertionError closeFailure = new AssertionError("close broke");
+        FailingNotifier notifier = new FailingNotifier(startFailure, closeFailure);
+
+        assertThatThrownBy(() -> LlmRegistry.builder()
+                .sources(ConfigSource.of("row#1", block("SL", "m")))
+                .notifier(notifier)
+                .build())
+                .isSameAs(startFailure)
+                .hasSuppressedException(closeFailure);
+
+        assertThat(notifier.closed).isTrue();
+    }
+
     /** A notifier whose {@code start} always fails, and whose {@code close} may. */
     private static final class FailingNotifier implements ChangeNotifier {
 
-        private final RuntimeException closeFailure;
+        private final Throwable startFailure;
+        private final Throwable closeFailure;
         private boolean closed;
 
-        FailingNotifier(RuntimeException closeFailure) {
+        /** @param startFailure unchecked, like {@code closeFailure}, which may be null */
+        FailingNotifier(Throwable startFailure, Throwable closeFailure) {
+            this.startFailure = startFailure;
             this.closeFailure = closeFailure;
         }
 
         @Override
         public void start(Runnable onChange) {
-            throw new IllegalStateException("cannot watch");
+            raise(startFailure);
         }
 
         @Override
         public void close() {
             closed = true;
-            if (closeFailure != null) {
-                throw closeFailure;
+            raise(closeFailure);
+        }
+
+        private static void raise(Throwable failure) {
+            if (failure instanceof RuntimeException e) {
+                throw e;
+            }
+            if (failure instanceof Error e) {
+                throw e;
             }
         }
     }
@@ -1251,8 +1338,12 @@ class ConfigSourceTest {
                 assertThat(callsAfterClose).hasValue(0);
                 assertThat(registry.reloadListenerCount()).isZero();
             } finally {
-                pool.shutdownNow();
-                assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+                // No assertion here: it would replace the failure that brought us here. Every
+                // task's Future was asserted above, so a task still running has failed already.
+                pool.shutdown();
+                if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
+                    pool.shutdownNow();
+                }
             }
         }
 

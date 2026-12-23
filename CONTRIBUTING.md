@@ -9,7 +9,8 @@ Please do that for anything beyond an obvious typo — a bug report, a question,
 a change you are considering. A short conversation costs you ten minutes; a large unsolicited
 pull request that does not fit the scope costs us both far more, and is unpleasant to decline.
 
-That is the only real rule here.
+**One exception: a security problem.** Do not describe it in a public issue. See
+[SECURITY.md](SECURITY.md).
 
 ## Before proposing a feature
 

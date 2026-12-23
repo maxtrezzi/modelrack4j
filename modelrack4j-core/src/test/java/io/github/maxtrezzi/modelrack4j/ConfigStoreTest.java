@@ -45,6 +45,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Storing a configuration layer back: {@link LlmRegistry#store(WritableConfigSource, String)}
@@ -788,6 +790,56 @@ class ConfigStoreTest {
             assertThat(stagedFilesUnder(dir)).isEmpty();
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "include\"provider.conf\"",
+                "include # the shared part\n  \"provider.conf\"",
+                "include required(\"provider.conf\")",
+                "include file(\"provider.conf\")",
+                "include required(file(\"provider.conf\"))",
+                "include classpath(\"provider.conf\")",
+                "include url(\"file:///nowhere/provider.conf\")"
+        })
+        @DisplayName("every form of include the parser accepts is recognised")
+        void store_withAnyFormOfIncludeThroughASymlink_isRefused(String include)
+                throws IOException {
+            // The first two are the ones a regular expression looking for a space and a quote
+            // missed: the store was accepted and the next reload read another file.
+            Path real = writeLayer("data/layer.conf", LAYER);
+            Path link = dir.resolve("layer.conf");
+            Files.createSymbolicLink(link, real);
+            WritableConfigSource target = ConfigSource.ofWritableFile(link);
+
+            try (LlmRegistry<Void> registry = registryOver(target)) {
+                assertThatThrownBy(() ->
+                        registry.store(target, include + "\n" + LAYER_WITH_SECOND_MODEL))
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining("symbolic link")
+                        .hasMessageContaining("include");
+
+                assertThat(read(real)).isEqualTo(LAYER);
+            }
+        }
+
+        @Test
+        @DisplayName("an include inside a comment or a quoted value is not one")
+        void store_withAnIncludeThatIsOnlyTextThroughASymlink_isAccepted() throws IOException {
+            Path real = writeLayer("data/layer.conf", LAYER);
+            Path link = dir.resolve("layer.conf");
+            Files.createSymbolicLink(link, real);
+            WritableConfigSource target = ConfigSource.ofWritableFile(link);
+            String text = "# include \"provider.conf\"\n" + LAYER_WITH_SECOND_MODEL.replace(
+                    "model-name  = \"second\"",
+                    "model-name  = \"second\"\n    description = \"\"\"include \"a.conf\" is off\"\"\"");
+
+            try (LlmRegistry<Void> registry = registryOver(target)) {
+                registry.store(target, text);
+
+                assertThat(registry.get("SL").config().description())
+                        .hasValue("include \"a.conf\" is off");
+            }
+        }
+
         @Test
         @DisplayName("a value that only contains the word include is not taken for one")
         void store_withTheWordIncludeInAValueThroughASymlink_isAccepted() throws IOException {
@@ -821,6 +873,74 @@ class ConfigStoreTest {
             }
 
             assertThat(read(real)).isEqualTo(LAYER_WITH_SECOND_MODEL);
+        }
+    }
+
+    @Nested
+    @DisplayName("a layer that is not HOCON")
+    class OtherSyntaxes {
+
+        private static final String JSON = """
+                {"llm": {"SL": {"provider": "fake-local", "api-key": "k", "model-name": "%s"}}}
+                """;
+        private static final String PROPERTIES = """
+                llm.SL.provider=fake-local
+                llm.SL.api-key=k
+                llm.SL.model-name=%s
+                """;
+        private static final String HOCON = """
+                llm { SL { provider = fake-local, api-key = "k", model-name = "second" } }
+                """;
+
+        @ParameterizedTest
+        @ValueSource(strings = {"app.json", "app.properties"})
+        @DisplayName("text the file could not be read back with is refused before it is written")
+        void store_withTextInAnotherSyntax_isRefused(String name) throws IOException {
+            // The staged file was always named .conf, so this text was validated as HOCON,
+            // written, and refused by the next reload.
+            String before = (name.endsWith(".json") ? JSON : PROPERTIES).formatted("first");
+            Path file = writeLayer(name, before);
+            WritableConfigSource target = ConfigSource.ofWritableFile(file);
+
+            try (LlmRegistry<Void> registry = registryOver(target)) {
+                assertThatThrownBy(() -> registry.store(target, HOCON))
+                        .isInstanceOf(ConfigValidationException.class);
+
+                assertThat(read(file)).isEqualTo(before);
+                assertThat(registry.get("SL").config().modelName()).isEqualTo("first");
+            }
+            assertThat(stagedFilesUnder(dir)).isEmpty();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"app.json", "app.properties"})
+        @DisplayName("text in the file's own syntax is stored, and reads back the same")
+        void store_withTextInItsOwnSyntax_isAccepted(String name) throws IOException {
+            String layer = name.endsWith(".json") ? JSON : PROPERTIES;
+            Path file = writeLayer(name, layer.formatted("first"));
+            WritableConfigSource target = ConfigSource.ofWritableFile(file);
+
+            try (LlmRegistry<Void> registry = registryOver(target)) {
+                registry.store(target, layer.formatted("second"));
+
+                assertThat(registry.get("SL").config().modelName()).isEqualTo("second");
+                assertThat(registry.reload()).isEmpty();
+            }
+        }
+
+        @Test
+        @DisplayName("the syntax is the one of the configured path, not of what a link leads to")
+        void store_throughALinkWithAnotherExtension_usesTheConfiguredPath() throws IOException {
+            Path real = writeLayer("data/layer.json", LAYER);
+            Path link = Files.createSymbolicLink(dir.resolve("layer.conf"), real);
+            WritableConfigSource target = ConfigSource.ofWritableFile(link);
+
+            try (LlmRegistry<Void> registry = registryOver(target)) {
+                registry.store(target, LAYER_WITH_SECOND_MODEL);
+
+                assertThat(registry.get("SL").config().modelName()).isEqualTo("second");
+                assertThat(registry.reload()).isEmpty();
+            }
         }
     }
 

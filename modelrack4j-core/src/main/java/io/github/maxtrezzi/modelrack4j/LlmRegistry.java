@@ -1054,7 +1054,8 @@ public final class LlmRegistry<T> implements AutoCloseable {
          * be set.
          *
          * <p>The registry owns it from {@link #build()} on, and closes it in
-         * {@link LlmRegistry#close()}.
+         * {@link LlmRegistry#close()}. A {@code build()} that fails closes it too, because it
+         * returns no registry to close.
          *
          * @param notifier the notifier, or {@code null} for none
          * @return this builder
@@ -1126,56 +1127,41 @@ public final class LlmRegistry<T> implements AutoCloseable {
          *     cannot be watched
          */
         public LlmRegistry<T> build() {
-            List<Layer> layers = Layer.of(ConfigSources.validated(sources));
-            // Chosen before the layers are loaded so that an impossible combination —
-            // watch(true) with no files — is reported before any work, rather than after a
-            // slow load.
-            ChangeNotifier chosen = chooseNotifier(layers);
-            SnapshotLoader.Loaded<T> loaded;
-            LlmRegistry<T> registry;
+            ChangeNotifier chosen = notifier;
             try {
+                List<Layer> layers = Layer.of(ConfigSources.validated(sources));
+                // Chosen before the layers are loaded so that an impossible combination —
+                // watch(true) with no files — is reported before any work, rather than after a
+                // slow load.
+                chosen = chooseNotifier(layers);
                 SnapshotLoader<T> loader = new SnapshotLoader<>(layers, customPropertiesHandler,
                         chatModelListeners, moderationModelListeners, keyPolicy);
-                loaded = loader.load(SnapshotLoader.Loaded.nothing());
-                registry = new LlmRegistry<>(layers, loader, loaded);
-            } catch (RuntimeException e) {
-                // A bad layer must not leave a notifier the caller thinks we took ownership
-                // of: build() does not return, so nobody else can close it.
+                SnapshotLoader.Loaded<T> loaded = loader.load(SnapshotLoader.Loaded.nothing());
+                LlmRegistry<T> registry = new LlmRegistry<>(layers, loader, loaded);
+                if (chosen != null) {
+                    registry.notifier.set(chosen);
+                    chosen.start(registry::reloadQuietly);
+                }
+                loaded.logEffects();
+                return registry;
+            } catch (RuntimeException | Error e) {
+                // Whatever failed, build() does not return, so nobody else can close the
+                // notifier: not one that allocated something before start() threw, and not one
+                // the caller handed over. An Error counts, because a handler, a listener
+                // function and a provider factory are application code that can raise one.
                 closeSuppressing(chosen, e);
-                throw e;
-            }
-            if (chosen != null) {
-                registry.notifier.set(chosen);
-                startOrClose(chosen, registry);
-            }
-            loaded.logEffects();
-            return registry;
-        }
-
-        /**
-         * Starts the notifier, closing it if starting fails.
-         *
-         * @implNote Without this, a notifier that allocated something before throwing would
-         *     be left open with nobody holding a reference to close it: {@code build()} does
-         *     not return, so the caller never sees the registry that owns it.
-         */
-        private static void startOrClose(ChangeNotifier notifier, LlmRegistry<?> registry) {
-            try {
-                notifier.start(registry::reloadQuietly);
-            } catch (RuntimeException e) {
-                closeSuppressing(notifier, e);
                 throw e;
             }
         }
 
         /** Closes {@code notifier}, attaching a failing close to {@code primary}. */
-        private static void closeSuppressing(ChangeNotifier notifier, RuntimeException primary) {
+        private static void closeSuppressing(ChangeNotifier notifier, Throwable primary) {
             if (notifier == null) {
                 return;
             }
             try {
                 notifier.close();
-            } catch (RuntimeException closeFailed) {
+            } catch (RuntimeException | Error closeFailed) {
                 primary.addSuppressed(closeFailed);
             }
         }
