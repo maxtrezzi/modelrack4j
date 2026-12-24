@@ -3,24 +3,6 @@
 What every key means, what every method promises, and what the library does when things go
 wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come back to.
 
-> **Parts of this page are ahead of the release.** [Key rules](#key-rules) — `KeyPolicy`,
-> `policyEffects()` and the `KeyRules` example — and the `0.6.0` API additions (`find()`,
-> `LlmRegistry.contains()`, varargs `configFiles(...)` / `sources(...)`,
-> `withoutCustomPropertiesHandler()`, `ListenerRegistration`, `LlmConfig.builder()` /
-> `toBuilder()`, and `ModelrackException`) arrive in `0.6.0`, which is not published yet. They
-> are not in `0.5.0`.
->
-> Some behaviour described here is new in `0.6.0` too. The four differences that matter most:
->
-> - **`0.5.0` prints the whole text of a `ConfigSource.of(id, text)` layer**, credentials
->   included, when you print the source or a `ReloadFailure`. `0.6.0` hides it.
-> - In `0.5.0` a watched directory that is renamed away and replaced ends hot reload, with nothing
->   in the log, and so does an interrupt of the watcher's thread.
-> - `0.5.0` reports a misspelled key only after some other mistakes in the block are corrected.
-> - `0.5.0` accepts HOCON text for an `app.json` or an `app.properties` in `store()`.
->
-> The [CHANGELOG](../../CHANGELOG.md) has the full list, under *0.6.0*.
-
 **Contents**
 
 | | |
@@ -66,7 +48,7 @@ wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come bac
 
 **Java 17 or newer.** Built and tested on 17, 21 and 25.
 
-**On Maven Central** since `0.1.0`; the current release is `0.5.0`. Import the BOM once, then
+**On Maven Central** since `0.1.0`; the current release is `0.6.0`. Import the BOM once, then
 declare artifacts without versions:
 
 ```xml
@@ -75,7 +57,7 @@ declare artifacts without versions:
     <dependency>
       <groupId>io.github.maxtrezzi</groupId>
       <artifactId>modelrack4j-bom</artifactId>
-      <version>0.5.0</version>
+      <version>0.6.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>

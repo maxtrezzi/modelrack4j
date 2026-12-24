@@ -553,7 +553,7 @@ belongs to the same one. Part 2 explains
     <dependency>
       <groupId>io.github.maxtrezzi</groupId>
       <artifactId>modelrack4j-bom</artifactId>
-      <version>0.5.0</version>
+      <version>0.6.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -700,10 +700,6 @@ small stable values rather than for data.
 Everything so far moves choices from Java into a configuration file. Sometimes you want to draw
 a line the other way: keep the rest configurable, while stopping a file edit from setting a
 value that breaks your application or violates a rule it cannot relax.
-
-> **Key rules are not in `0.5.0`**, the version step 10 puts in your POM. They arrive in
-> `0.6.0`, which is not published yet. The checkout you built in step 1 already has them, so
-> the example below runs.
 
 Three common cases:
 
