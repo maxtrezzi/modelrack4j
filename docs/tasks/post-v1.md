@@ -8477,7 +8477,8 @@ On 2026-12-23:
 
 ### P71 — 0.6.0: the pre-release check and the release
 
-**Status:** In progress — checked and versioned; not published · **Branch:** `release/0.6.0` · no ADR ·
+**Status:** Done — on Maven Central 2026-12-23 · **Branches:** `release/0.6.0`,
+`docs/0.6.0-on-central` · no ADR ·
 **Raised by:** the owner on 2026-12-23
 
 `0.6.0` carries P63 to P70. It is a minor and not `0.5.1` because it adds API (key rules, `find`,
@@ -8517,18 +8518,35 @@ On 2026-12-23, Temurin 25.0.3, Maven 3.9.16:
 having no tokens (P61). Since then no provider's `src/main`, no model name and no LangChain4j version
 has changed.
 
-#### Still to do
+#### Published
 
-1. Merge `release/0.6.0` into `dev`.
-2. `release/0.6.0-main` from `dev` with `git merge -s ours origin/main`, and its pull request to `main`,
-   squashed (ADR-0067).
-3. From `main`: the dry run, `build/check-release-bundle.sh`, then `mvn -Prelease clean deploy` with the
-   second signing key and without `-B`. The owner presses Publish.
-4. Check Maven Central, then the tag `v0.6.0` and the GitHub release, which carries the JJWT note
-   (ADR-0068).
-5. The six dependency snippets, the README's status line, the reference's current release and
-   `AGENTS.md`'s Project state move to `0.6.0`; the three "ahead of the release" boxes go away (P69).
-6. `dev` returns to a snapshot.
+The version commit is `e703018` on `dev` (#106). `release/0.6.0-main` was made from it with
+`git merge -s ours origin/main` (ADR-0067): `git diff origin/dev HEAD` was empty and
+`git merge-tree` reported no conflict. #107 squashed onto `main` as `aa49489`, with the six checks
+green and the same tree as `dev`.
 
-If the publish does not happen on 2026-12-23, the date moves first, in the CHANGELOG heading and in
-`project.build.outputTimestamp`: after the publish neither the jars nor their dates can change.
+**From `main` at `aa49489`**, with Maven 3.9.16, the second signing key and no `-B`:
+
+- the dry run, with both Central URLs at `127.0.0.1:1`, failed at the upload as intended.
+  `build/check-release-bundle.sh` passed, and all 30 signatures verified against the release key;
+- `mvn -Prelease clean deploy` uploaded deployment `cdfe0314-079b-4011-aa14-2e0e03fa2084`, whose 30
+  artifacts were the dry run's byte for byte. It reached `VALIDATED`, and the owner pressed Publish.
+
+**The Portal stayed in `Publishing` for more than an hour**, against about ten minutes for `0.3.0`,
+with no incident on its status page. `maven-metadata.xml` is dated 23:47:48 UTC on 2026-12-23. While
+waiting, `repo1.maven.org` serves a cached `404` for an address asked before; a query string on the
+URL avoids it.
+
+**Verified against Central** on 2026-12-24:
+
+- the POM of all nine published modules answers `200`, and `modelrack4j-examples` answers `404`;
+- the 30 artifacts carry a valid signature by the release key and match the release build byte for
+  byte;
+- a new application that imports `modelrack4j-bom` `0.6.0` and declares the six providers resolves
+  into an empty local repository, compiles, and builds one block for each provider.
+
+**After the publish:** the tag `v0.6.0` on `aa49489` and the GitHub release, marked latest, with the
+CHANGELOG's notes, the JJWT one included (ADR-0068). The six dependency snippets, the README's status
+line, the reference's current release and `AGENTS.md`'s Project state name `0.6.0`, and the three
+"ahead of the release" boxes are gone, as P69 asked. `dev` returns to a snapshot in its own pull
+request.
