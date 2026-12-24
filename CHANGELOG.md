@@ -158,7 +158,8 @@ Nothing yet.
   contained the whole text, including an `api-key` written in clear, and printing
   `registry.sources()` or a `ReloadFailure` prints the layers. It now prints the id and
   `text=***`. Versions `0.1.0` to `0.5.0` are affected. The library itself never logs this text;
-  if your application prints one of these objects, check its logs.
+  if your application prints one of these objects, check its logs. The security advisory is
+  [GHSA-5ch6-985w-ccvr](https://github.com/maxtrezzi/modelrack4j/security/advisories/GHSA-5ch6-985w-ccvr).
 - **JJWT advisory GHSA-j78m-9g88-c867 (CVE-2026-142242), and what it means for an application that
   uses the GLM provider.** A small compressed token can expand to hundreds of megabytes when it is
   read, and exhaust the memory. The advisory is rated High and covers every version of
@@ -576,7 +577,9 @@ Nothing yet.
   `hashCode` are unchanged and still compare the key, so rotating a credential is still a
   configuration change that triggers a reload. If you need the value in your own logs, print
   the fields you want rather than the record
-  ([ADR-0047](docs/adr/0047-redact-the-credential-from-llmconfig-tostring.md)).
+  ([ADR-0047](docs/adr/0047-redact-the-credential-from-llmconfig-tostring.md)). The security
+  advisory, which covers this and a similar flaw fixed in `0.6.0`, is
+  [GHSA-5ch6-985w-ccvr](https://github.com/maxtrezzi/modelrack4j/security/advisories/GHSA-5ch6-985w-ccvr).
 
 ### Added
 

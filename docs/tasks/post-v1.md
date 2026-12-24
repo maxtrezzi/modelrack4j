@@ -8550,3 +8550,18 @@ CHANGELOG's notes, the JJWT one included (ADR-0068). The six dependency snippets
 line, the reference's current release and `AGENTS.md`'s Project state name `0.6.0`, and the three
 "ahead of the release" boxes are gone, as P69 asked. `dev` returns to a snapshot in its own pull
 request.
+
+**The credential in `toString()` has an advisory of this repository**, published on 2026-12-24:
+[GHSA-5ch6-985w-ccvr](https://github.com/maxtrezzi/modelrack4j/security/advisories/GHSA-5ch6-985w-ccvr),
+Medium 4.7, CWE-532, no CVE by the owner's choice. ADR-0068 does not apply, because the flaw is in
+this project's own code. Run against the jars on Central, one version at a time:
+
+| Version | `ConfigSource.of` layer | `registry.sources()` | `ReloadFailure` | `LlmConfig`, `LlmBundle` |
+|---|---|---|---|---|
+| `0.1.0` | prints the key | no such method | prints the key | print the key |
+| `0.2.0` to `0.5.0` | prints the key | prints the key | prints the key | hidden |
+| `0.6.0` | hidden | hidden | hidden | hidden |
+
+The last column in `0.1.0` is the flaw ADR-0047 fixed in `0.2.0`, which had a CHANGELOG entry and no
+advisory. It shows the resolved value, so there a key from an environment variable is printed too; the
+other columns show `${VAR}` as written. One advisory covers both flaws, since `0.6.0` fixes both.
