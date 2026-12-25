@@ -25,6 +25,7 @@ wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come bac
 | [Providers](#providers) | the capability matrix, local models through Ollama or any OpenAI-compatible server, and adding your own |
 | [Threading and lifecycle](#threading-and-lifecycle) | threads, closing, in-flight requests |
 | [What you still write yourself](#what-you-still-write-yourself) | `AiServices`, tools and RAG on top of a bundle |
+| [Testing your application](testing.md) | a page of its own: a fake provider, a bundle built by hand, a reload in a test |
 | [Out of scope](#out-of-scope) | what this will never do |
 | [Troubleshooting](#troubleshooting) | symptom, cause, fix |
 | [Versioning](#versioning) | what 0.x means here |
@@ -269,6 +270,18 @@ A layer that is there but malformed is a `ConfigValidationException`. The two ar
 types because the answer is different: the first has to be retried or fixed on the machine,
 the second has to be corrected in the text.
 
+**Nothing may stand beside a block or a list.** A `;` or a word after the closing bracket, as in
+`SL = { ... };`, is refused, with the file and the line where the block starts:
+
+```
+Configuration source /etc/myapp/prod.conf could not be parsed: prod.conf: 2: a { } block or
+[ ] list that starts here cannot be joined to the value next to it. Look for extra text beside
+its brackets, such as a ';' or a word, and remove it, or put it on a line of its own if it is
+another key. The values are not shown, because a block can contain an API key.
+```
+
+A comma or a comment there is fine. `0.6.0` and earlier dropped the extra text in silence.
+
 There is no "skip what is missing" mode. The reason: an operator expects every listed file to
 be read, and a file that was silently skipped is a worse outcome than a start that fails
 immediately.
@@ -407,6 +420,9 @@ LlmRegistry<SupportProps> registry = LlmRegistry.builder()
 
 SupportProps props = registry.get("SUPPORT").customProperties();
 ```
+
+The names in `@JsonProperty` are needed because the key is `prompt-id` and the component is
+`promptId`. A mapper set to `PropertyNamingStrategies.KEBAB_CASE` does the same for a whole class.
 
 The handler is the reason to use this rather than a configuration file of your own. **Parsing
 is validation**: if your handler cannot produce its object it throws, and the configuration is
@@ -1045,7 +1061,9 @@ cases apart. `baseUrl` is printed, with one part hidden: in an address such as
 printed as `***`.
 
 Value equality on `LlmConfig`, together with `LlmBundle.policyEffects()`, is how a reload decides
-what changed. Every component participates, including `description`.
+what changed. Every component participates, including `description`: editing only that rebuilds the
+one bundle it belongs to
+([ADR-0032](../adr/0032-description-is-part-of-the-config-record.md)).
 
 ### Exceptions
 
@@ -1329,7 +1347,7 @@ key:
 | Your server | `provider` | `base-url` | `api-key` |
 |---|---|---|---|
 | Ollama | `ollama` | `http://localhost:11434` | not allowed |
-| Anything that speaks the OpenAI protocol — LocalAI, llama.cpp's server, vLLM, LM Studio, and Ollama too | `openai` | its OpenAI-compatible address, for Ollama `http://localhost:11434/v1` | leave it out, unless the server checks one |
+| Anything that speaks the OpenAI protocol — llama.cpp's server, LocalAI, Xinference, vLLM, LM Studio, and Ollama too | `openai` | its OpenAI-compatible address, for Ollama `http://localhost:11434/v1` | leave it out, unless the server checks one |
 
 ```hocon
 llm {
@@ -1469,6 +1487,9 @@ not report them and refuses the configuration with a message that names your pro
 it.** Otherwise each calls the other through the default. The compiler does not see it,
 because the default has a body; the registry stops it with an `IllegalStateException` that
 names the factory and the method, instead of a `StackOverflowError`.
+
+The smallest complete provider is the fake one in *[Testing your
+application](testing.md#a-provider-of-your-own)*: it compiles, it runs, and it can be a starting point.
 
 **Report a capability; do not enforce it.** `tokenEstimation()`, `supportsModeration()`,
 `apiKeyRequirement()` and `baseUrlRequirement()` say what your provider can do and needs, and
@@ -1641,6 +1662,7 @@ Deliberate and permanent:
 | Edits change nothing, watching is on, and the configured path is a symbolic link | The link points into another directory, and you edit the file it points at. Only the link's own directory is watched | Replace the link instead of editing its target, or configure the real path. |
 | Edits stop being noticed after the configuration directory was replaced | On Windows, Java gets no identifier for a directory, so a replaced one is not noticed. On other systems this happens only up to `0.5.0` | Call `reload()` after replacing the directory, and restart the application to watch the new one. Better, replace the files inside the directory. |
 | A rejected reload logs nothing, running an example with `mvn -q … exec:java` or a `run-*.sh` script | `-q` makes Maven set the SLF4J level to `error` for its own process, and `exec:java` runs the example inside it. The launchers pass `-q` too | Add `-Dorg.slf4j.simpleLogger.log.io.github.maxtrezzi.modelrack4j.LlmRegistry=warn`, or drop `-q`. Your own application is not affected. |
+| `cannot be joined to the value next to it` | A `;`, a word or a `${VAR}` stands beside a `{ }` block or a `[ ]` list, often after its closing bracket | Remove it, or put it on a line of its own if it is another key. The line in the message is where the block starts. Up to `0.6.0` a `;` or a word there was ignored. |
 | `A mandatory substitution is unresolved` | `${VAR}` with the variable unset | Export it, or override the key in a higher layer. Do not switch to `${?VAR}`. |
 | `has no api-key, but provider '…' requires one` | `api-key` left out on `anthropic`, `gemini`, `glm` or `mistral`, or a `${?VAR}` whose variable is unset | Set `api-key`. Use `${VAR}` rather than `${?VAR}`, so that an unset variable is reported by name. |
 | `sets api-key, but provider '…' does not use one` | `api-key` on `ollama`, which takes no key | Remove the key from the block. If a lower layer sets it, clear it with `api-key = null`. |

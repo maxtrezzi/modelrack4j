@@ -8,8 +8,8 @@ and points here; every ADR that cites the old name still resolves.
 ## Project state
 
 **v1 is complete, the repository is public, and `0.6.0` is the current release.** Ten Maven
-modules and six providers, hot reload, a two-part manual with a provider catalogue beside it,
-and eight runnable examples. M0–M6 are
+modules and six providers, hot reload, a two-part manual with a provider catalogue and a page on
+testing beside it, and eight runnable examples. M0–M6 are
 done: M6's trigger fired on 2026-09-02, when the owner tested the library and judged it
 publishable, and `io.github.maxtrezzi:modelrack4j-*:0.1.0` was signed and published to Maven
 Central the same evening. `0.2.0` followed on 2026-09-07 — custom properties, a closed schema,
@@ -669,7 +669,11 @@ redacted: moving the redaction into `equals` would make a rotated key a configur
 that never reloads, which is why one test asserts both halves at once. The same reasoning
 already guards `ConfigSource.id()`, which the library itself prints, and `FixedConfigSource`,
 whose generated `toString()` printed the whole text of the layer until P69. **A new record that
-holds a layer's text or a resolved value needs its own `toString()`.**
+holds a layer's text or a resolved value needs its own `toString()`.** The parser is the other
+source: `ConfigException.WrongType` prints both values it could not join, which is a whole block with
+its key for `SL = { ... };`. `ConfigLoader.withoutValues` replaces that message, and the exception is
+**not** kept as the cause, because a logger prints every cause (ADR-0074). Do not add the cause back,
+and on a bump of Typesafe Config read which exceptions carry a value.
 
 **Holder API is primary (ADR-0009); reload listeners unsubscribe via `ListenerRegistration`
 (ADR-0072).** `registry.get(name)` always returns the current bundle; listeners are optional
@@ -712,9 +716,13 @@ the gap is stated rather than papered over; do not substitute a plausible figure
 
 **A latency figure carries the machine it came from, or it is not quoted at all.** "Measured
 on Linux, 0.50 ms median" tells a reader nothing they can reproduce or compare against: a
-number that depends on the hardware is meaningless without it. The three places that quote
-the watcher figures now name the machine — AMD Ryzen 7 7840HS, ext4 on NVMe, Pop!_OS 24.04
-(kernel 7.0.11), Temurin 25 — and say in the same breath that one machine is not a benchmark.
+number that depends on the hardware is meaningless without it. The reference and the Task 0.8 entry
+quote the watcher figures, and both name the machine — AMD Ryzen 7 7840HS, ext4 on NVMe, Pop!_OS
+24.04 (kernel 7.0.11), Temurin 25 — because one machine is not a benchmark. **The README does not
+quote them, and is not a second reference (P75)**: it has an example and a link for each feature. A
+new detail goes in the reference. `docs/manual/testing.md` is the other page with a rule of its own:
+its Java blocks are copied from the test sources of `modelrack4j-examples`, and `TestingGuideTest`
+fails when the two differ, so change both.
 If you measure something new on this machine, record the machine with it, in `docs/tasks/`.
 
 **Lifecycle (ADR-0014).** A name removed from config is removed from the registry; `get()`
@@ -848,10 +856,10 @@ in-flight requests may still hold them.
 - **`docs/tasks/open-decisions.md` needs the owner.** Ask; do not decide unilaterally. A new
   entry there is a question for the owner, not work to pick up, and an entry marked
   `Needs decision` blocks the code that depends on it rather than inviting a guess. **D1–D10
-  are all settled**, so that file is a record rather than a queue right now. Read it for the
-  current list rather than trusting this sentence — it said "all settled" for a day after two
-  entries had been added (P29). D7 to D10 were each added with this line changed in the same
-  commit, which is the only thing that keeps a sentence like this true.
+  are settled and D11 waits for the owner** (a block that was `null` before, from P72). Read the
+  file for the current list rather than trusting this sentence — it said "all settled" for a day
+  after two entries had been added (P29). D7 to D11 were each added with this line changed in the
+  same commit, which is the only thing that keeps a sentence like this true.
 - The §2 decision table in the owner's original specification is closed: do not reopen
   those choices without asking. The ADRs carry the same decisions with their reasoning.
 - Milestones run M0 → M6 in `docs/tasks/milestones.md`; v1 was done at M5, and M6 gained its

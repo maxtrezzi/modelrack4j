@@ -759,3 +759,43 @@ matches `dev`'s blob, not `main`'s.
 unrelated histories; branching from `main` or rebasing `dev` onto it brings every conflict back
 a second time. No protection rule can express that, which is the same trade ADR-0040 already
 takes with `enforce_admins`.
+
+---
+
+### D11 — A block that was null before
+
+**Status:** Needs decision · **Raised by:** [P72](post-v1.md#p72--typesafe-config-1410) on 2026-12-25
+
+A block that was `null` earlier, in the same file or in a lower layer, is refused:
+
+```hocon
+llm.SL = null                       # in base.conf, or a few lines above
+llm.SL { provider = openai, ... }   # a complete block
+```
+
+```
+llm.SL is not a valid configuration block: ...: No configuration setting found for key 'timeout'
+```
+
+`timeout` is optional, so the message is wrong. The parser marks a block that follows a `null` with
+"take nothing from below", which is how HOCON replaces a value instead of merging it. `SnapshotLoader`
+then puts the library's defaults below that block, and they are dropped too. A block that writes
+`timeout`, `streaming`, `log-requests` and `log-responses` itself would pass.
+
+Read with Typesafe Config `1.4.9` and `1.4.10`: the same in both. `1.4.10` corrects it only for a block
+copied with `${...}`.
+
+**The question** is what the text should mean.
+
+- **Accept it.** The defaults are given to the block key by key, so the mark does not reach them. A
+  higher layer can then start a block again from nothing: `llm.SL = null`, then `llm.SL { ... }`, and no
+  key of the lower layers is left. This is what HOCON means by it. It is a small change in
+  `SnapshotLoader`.
+- **Refuse it, and say why.** [ADR-0058](../adr/0058-null-does-not-remove-a-configuration.md) says that
+  layers add and override and never remove. But once the layers are merged, nothing public says that the
+  block had a `null` before it, so the check would have to read each layer alone, and would still miss
+  two lines of the same file.
+
+**Proposed: accept it.** ADR-0058 refuses a `null` that is the *final* value, because a configuration
+would disappear. Here the configuration is there, and complete.
+

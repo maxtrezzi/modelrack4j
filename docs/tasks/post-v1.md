@@ -8568,8 +8568,10 @@ other columns show `${VAR}` as written. One advisory covers both flaws, since `0
 
 ### P72 — Typesafe Config 1.4.10
 
-**Status:** Not started — target 0.7.0 · **Raised by:** [P71](#p71--060-the-pre-release-check-and-the-release),
-which left it out of 0.6.0 on purpose; taken on by the owner on 2026-12-25
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P74 and P75 ·
+**Raised by:** [P71](#p71--060-the-pre-release-check-and-the-release), which left it out of 0.6.0 on
+purpose; taken on by the owner on 2026-12-25 ·
+[ADR-0074](../adr/0074-report-a-refused-join-without-its-values.md)
 
 `1.4.10` came out on 2026-11-06 and is the latest on Central. The parent POM is on `1.4.9`. It is a
 patch release that changes what the parser accepts, so it can refuse a file an application uses today.
@@ -8608,6 +8610,42 @@ substitution ([lightbend/config#864](https://github.com/lightbend/config/pull/86
 The CHANGELOG entry goes under *Changed*, with the text that is now refused and how to correct it: a
 file with a stray `;` after a block loads today and will stop the application at its next start.
 
+#### What was found
+
+On 2026-12-25, through the registry and not only through the parser: the same 18 texts, and six layered
+cases, with each version of the jar.
+
+- **The refusal printed the whole block, API key included**, in the exception and in the `WARN` line of a
+  rejected reload. This was not in the list above and is the main result of the item: ADR-0074. The
+  message is now this library's own, with the file and the line and no value, and the exception has no
+  cause.
+- **The refusal arrives as it should**: a `ConfigValidationException` at `build()`, `reload()` and
+  `store()`, while parsing and while resolving. The snapshot stays, the failure listener is called once,
+  and `store()` leaves the file alone.
+- **`a = {b=1};` in the table above is right only with the `=`.** `SL { ... };` was already refused by
+  `1.4.9`. The CHANGELOG says so.
+- **`temperature = -.33` still becomes the number `-0.33`**, and this library then refuses it, because it
+  is below `0.0`. The change is visible in `custom-properties`, where a number becomes a string.
+- **[#864](https://github.com/lightbend/config/pull/864) fixes a case here.** `base = null`, then
+  `base { ... }`, then `SL = ${base}` failed for a missing `timeout`: the copy carried "take nothing from
+  below", so the library's defaults did not reach it. It also changes what a copied block merges with.
+- **The same failure without a substitution is still there, and is a question for the owner:**
+  [D11](open-decisions.md#d11--a-block-that-was-null-before).
+- `null` refusals (ADR-0058), cleared custom properties (ADR-0055) and the place a key rule prints
+  (ADR-0069) give the same answers with both versions.
+- `IncludeDetector` answers the same for all the forms of `include`. It differs on a text that `1.4.10`
+  refuses before it reaches the `include`, which `store()` refuses anyway.
+
+#### Verified
+
+On 2026-12-25, in a cloud container (OpenJDK 21.0.13, Maven 3.9.11):
+
+- `RefusedConcatenationTest`, 12 tests. Without the change in `ConfigLoader`, 10 fail; with `1.4.9`, 6.
+- PIT on `ConfigLoader`: 13 mutants, all killed.
+- Core's `compile` scope: the only line that changes is `config` itself.
+- `build/osv-scan.sh` **did not run**: `api.osv.dev` is not reachable from that container. The
+  `known vulnerabilities` check of the pull request is the one that answers.
+
 ### P73 — A fixed jjwt-impl, by 2027-01-31
 
 **Status:** Blocked — on a fixed release of `jjwt` upstream; the date holds either way · target 0.7.0 ·
@@ -8638,8 +8676,9 @@ Look again around 2027-01-20.
 
 ### P74 — A guide to testing an application without a provider
 
-**Status:** Not started — target 0.7.0 · **Raised by:** the documentation review in
-[P69](#p69--review-after-the-refactorings); taken on by the owner on 2026-12-25
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P72 and P75 ·
+**Raised by:** the documentation review in [P69](#p69--review-after-the-refactorings); taken on by the
+owner on 2026-12-25
 
 No page says how to test an application that uses this library without calling a paid API. A search of the
 README, the manual and `CONTRIBUTING.md` for the subject finds nothing. This project's own answer,
@@ -8669,10 +8708,29 @@ Whether to publish the fake provider as a module, for example `modelrack4j-test`
 application about one class, and it is one more artifact that can never be withdrawn. The guide comes
 first, and shows whether the module is needed.
 
+#### What was done
+
+[`docs/manual/testing.md`](../manual/testing.md), linked from the manual's index, the reference, the
+tutorial and the README. `SupportDesk`, `FakeProvider`, `SupportDeskTest` and `support.conf`, in the test
+sources of `modelrack4j-examples`, hold its code, and `TestingGuideTest` fails when the page and the
+sources differ. It was checked by changing one Java line and one HOCON line of the page.
+
+- **There is a fifth way, and it comes first on the page**: the file the application ships, with a layer
+  of placeholder keys above it. It builds the real model objects and sends nothing, which is what
+  `CatalogTest` already does for `catalog.conf`. It finds a misspelled key, a missing provider module and
+  a capability the provider does not have.
+- **For a reload, the page says to call `reload()`**, which returns when the reload is finished. The
+  callback matters only in a test of the watcher.
+- **The class under test takes `Function<String, LlmBundle<Void>>`**, given as `registry::get`, because
+  the registry is final. A bundle in the constructor would be the caching trap of ADR-0009.
+
+**On the module, the guide says no.** The fake is one class with 11 methods of the provider interface.
+Five of them say only what it does not have, and those are the ones an application changes to match its
+own file. A published fake would need an option for each. The question stays with the owner.
+
 ### P75 — A shorter README
 
-**Status:** Not started — target 0.7.0, after
-[P74](#p74--a-guide-to-testing-an-application-without-a-provider) so that it links the new page ·
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P72 and P74 ·
 **Raised by:** the documentation review in [P69](#p69--review-after-the-refactorings); taken on by the
 owner on 2026-12-25
 
@@ -8705,9 +8763,41 @@ twelve.
 
 How short. The parts to keep already add up to about 3,600 words.
 
+#### What was done
+
+From 7,543 words to 4,737 by `wc -w` in a UTF-8 locale; the same command in the `C` locale gave 7,412
+for the old file. The owner's one instruction, on 2026-12-25, was that the README stays the most
+attractive page.
+
+| Part | Before | After |
+|---|---|---|
+| *Configuration reference*, now *Configuration* | 1,661 | 684 |
+| *Hot reload* | 1,047 | 260 |
+| *Providers*, *Memory* and *Listeners on the models* | 1,242 | 354, with *Memory* moved under *Configuration* |
+| *Quick start* | 1,319 | 1,101 |
+
+- **The opening, *Why*, *Should you use this?*, the examples table and the caching warning are as they
+  were**, except for one sentence of the opening: it said the quick start has the full schema, which it
+  never had.
+- **Each section of the middle keeps its code and loses its explanation.** One block with every key,
+  commented, replaces the table of keys. Two of the sixteen keys are not in it, and the text says so.
+- **The type parameter was explained twice, with the same code.** It is explained once now, in *Values of
+  your own*, and the quick start has two lines.
+- **Two things were only in the README and moved to the reference**: that editing a `description` alone
+  rebuilds its bundle (ADR-0032), and why the `@JsonProperty` names are needed. The rest was compared
+  section by section with the reference and was there already.
+- **The watcher's latency is no longer in the README.** The reference has the figures and the machine.
+
+**Verified:** each of the 8 HOCON blocks builds a registry, with placeholder keys. `local.conf` over the
+block with every key, as *Layers* shows them, builds with no `ANTHROPIC_API_KEY` in the environment. The
+Java of the rewritten sections compiles with `javac --release 17`. `build/check-docs.py` finds no broken
+link.
+
 ### P76 — More services in the catalogue, and more of them tested
 
-**Status:** Not started — target 0.7.0 · **Raised by:** the owner on 2026-12-25
+**Status:** In progress — llama.cpp, LocalAI and Xinference done on 2026-12-25; Cohere, Qwen and
+OpenRouter wait for a key, LM Studio for the owner's machine · target 0.7.0 · **Branch:**
+`claude/wonderful-cray-vll0ef`, shared with P72, P74 and P75 · **Raised by:** the owner on 2026-12-25
 
 [The catalogue](../manual/providers.md) (P57) has fifteen rows: six **Module**, three **Tested** and six
 **Declared**. This item adds three services, Cohere, Xinference and Qwen, and tests four that are
@@ -8760,8 +8850,27 @@ Nothing here changes a published artifact, and none of the calls goes in CI.
 
 #### Open for the owner
 
-For which of Cohere, Qwen and OpenRouter there is a key, and which of the four local servers can run on
-the owner's machine.
+For which of Cohere, Qwen and OpenRouter there is a key, and whether LM Studio can run on the owner's
+machine. It is a desktop application, and the site it is installed from cannot be reached from the cloud
+session that did the rest.
+
+#### What was found
+
+Three servers ran in a cloud container on 2026-12-25, with SmolLM2 360M Instruct from Docker Hub
+(`ai/smollm2`), and a registry made the calls through `provider = openai`:
+
+| Server | Chat and streaming | Moderation, first call |
+|---|---|---|
+| llama.cpp build 13636, from conda-forge | both answered, with no key | `ModelNotFoundException`, 404 |
+| LocalAI 5.3.1, its Docker image and its `cpu-llama-cpp` backend | both answered, with no key | `ModelNotFoundException`, 404 |
+| Xinference 5.1.0, from PyPI, with its llama.cpp engine | both refused without a key, and both answered with one | `InvalidRequestException`, *Method Not Allowed* |
+
+- **The table above was wrong about Xinference's key.** Authentication is on by default, and
+  `XINFERENCE_AUTH_ADVANCED=false` turns it off; both calls answered that way too.
+- **All three accept `stream_options`** in the streaming call.
+- **llama.cpp does not check `model-name`** with one model loaded: a name that does not exist answered.
+
+The page now has eighteen rows: six **Module**, six **Tested** and six **Declared**.
 
 ### P77 — Cohere: a row or a module
 
@@ -8803,8 +8912,11 @@ accepts it and fails at the first call. Cohere's own settings, such as the safet
 
 ### P78 — Xinference: a row or a module
 
-**Status:** Blocked — on [P76](#p76--more-services-in-the-catalogue-and-more-of-them-tested), whose two
-calls say whether `provider = openai` is enough · target 0.7.0 · **Raised by:** the owner on 2026-12-25
+**Status:** Done — a row and no module, 2026-12-25 · target 0.7.0 · **Raised by:** the owner on
+2026-12-25
+
+**Both calls of [P76](#p76--more-services-in-the-catalogue-and-more-of-them-tested) answered through
+`provider = openai`**, so this closes with the row, as *How to close it* says.
 
 Xinference serves models on the user's own machine. LangChain4j has a module for it,
 `langchain4j-community-xinference`, on the beta line. **What was read points to a row and no module.**

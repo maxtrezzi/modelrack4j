@@ -117,7 +117,7 @@ class ReloadTest {
     @DisplayName("a listener that fails an assertion stops neither the other listeners nor"
             + " the watcher")
     void aListenerThrowingAnErrorDoesNotStopTheWatcher() throws IOException {
-        // The README promises that a listener which throws cannot break reloading. An Error
+        // The manual promises that a listener which throws cannot break reloading. An Error
         // is the case that broke it: an assert in an application's listener ended the watcher
         // thread, so every later edit was ignored and only System.err said so.
         Path file = write("app.conf", block("SL", "first"));

@@ -90,7 +90,7 @@ these instead:
 ```
 
 ```hocon
-    # any server that speaks the OpenAI protocol: Ollama, LocalAI, llama.cpp, vLLM, LM Studio
+    # any server that speaks the OpenAI protocol: Ollama, llama.cpp, LocalAI, vLLM, LM Studio
     provider    = openai
     base-url    = "http://localhost:11434/v1"
     model-name  = "llama3.2"
@@ -863,6 +863,7 @@ The reference has the details, in
 
 - **[Part 2 — Reference](part-2-reference.md)** — the complete schema, the full API, what a
   reload guarantees exactly, the provider matrix, and how to add a provider of your own.
+- **[Testing your application](testing.md)** — tests that run offline and cost nothing.
 - **[Troubleshooting](part-2-reference.md#troubleshooting)** — symptoms, causes, fixes.
 - **[Javadoc](https://javadoc.io/doc/io.github.maxtrezzi/modelrack4j-core)** — of the published
   releases.
