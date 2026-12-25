@@ -39,6 +39,15 @@ will not be held back for a major bump until the API settles at `1.0.0`.
     `llm { SL = ${base} }` failed for a missing `timeout` when `base = null` came before
     `base { ... }`.
 
+### Documentation and examples
+
+- **[Testing your application](docs/manual/testing.md)**, a new page of the manual: how to test your
+  code without calling a paid service. It has a fake provider to copy, a check for the configuration
+  file you ship, a reload in a test, and a model that fails. The code comes from tests that run in
+  this project's build.
+- **The README is shorter.** The sections that repeated the reference now have an example and a link to
+  it.
+
 ## [0.6.0] — 2026-12-23
 
 ### Added

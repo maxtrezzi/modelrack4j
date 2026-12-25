@@ -8676,8 +8676,9 @@ Look again around 2027-01-20.
 
 ### P74 — A guide to testing an application without a provider
 
-**Status:** Not started — target 0.7.0 · **Raised by:** the documentation review in
-[P69](#p69--review-after-the-refactorings); taken on by the owner on 2026-12-25
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P72 and P75 ·
+**Raised by:** the documentation review in [P69](#p69--review-after-the-refactorings); taken on by the
+owner on 2026-12-25
 
 No page says how to test an application that uses this library without calling a paid API. A search of the
 README, the manual and `CONTRIBUTING.md` for the subject finds nothing. This project's own answer,
@@ -8707,10 +8708,29 @@ Whether to publish the fake provider as a module, for example `modelrack4j-test`
 application about one class, and it is one more artifact that can never be withdrawn. The guide comes
 first, and shows whether the module is needed.
 
+#### What was done
+
+[`docs/manual/testing.md`](../manual/testing.md), linked from the manual's index, the reference, the
+tutorial and the README. `SupportDesk`, `FakeProvider`, `SupportDeskTest` and `support.conf`, in the test
+sources of `modelrack4j-examples`, hold its code, and `TestingGuideTest` fails when the page and the
+sources differ. It was checked by changing one Java line and one HOCON line of the page.
+
+- **There is a fifth way, and it comes first on the page**: the file the application ships, with a layer
+  of placeholder keys above it. It builds the real model objects and sends nothing, which is what
+  `CatalogTest` already does for `catalog.conf`. It finds a misspelled key, a missing provider module and
+  a capability the provider does not have.
+- **For a reload, the page says to call `reload()`**, which returns when the reload is finished. The
+  callback matters only in a test of the watcher.
+- **The class under test takes `Function<String, LlmBundle<Void>>`**, given as `registry::get`, because
+  the registry is final. A bundle in the constructor would be the caching trap of ADR-0009.
+
+**On the module, the guide says no.** The fake is one class with 11 methods of the provider interface, 5 of which say only what it does
+not have, and those are the ones an application changes to match its own file. A published fake would need an
+option for each. The question stays with the owner.
+
 ### P75 — A shorter README
 
-**Status:** Not started — target 0.7.0, after
-[P74](#p74--a-guide-to-testing-an-application-without-a-provider) so that it links the new page ·
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P72 and P74 ·
 **Raised by:** the documentation review in [P69](#p69--review-after-the-refactorings); taken on by the
 owner on 2026-12-25
 
@@ -8742,6 +8762,36 @@ twelve.
 #### Open for the owner
 
 How short. The parts to keep already add up to about 3,600 words.
+
+#### What was done
+
+From 7,543 words to 4,735 by `wc -w` in a UTF-8 locale; the same command in the `C` locale gave 7,412
+for the old file. The owner's one instruction, on 2026-12-25, was that the README stays the most
+attractive page.
+
+| Part | Before | After |
+|---|---|---|
+| *Configuration reference*, now *Configuration* | 1,661 | 684 |
+| *Hot reload* | 1,047 | 260 |
+| *Providers*, *Memory* and *Listeners on the models* | 1,242 | 353, with *Memory* moved under *Configuration* |
+| *Quick start* | 1,319 | 1,101 |
+
+- **The opening, *Why*, *Should you use this?*, the examples table and the caching warning are as they
+  were**, except for one sentence of the opening: it said the quick start has the full schema, which it
+  never had.
+- **Each section of the middle keeps its code and loses its explanation.** One block with every key,
+  commented, replaces the table of keys. Two of the sixteen keys are not in it, and the text says so.
+- **The type parameter was explained twice, with the same code.** It is explained once now, in *Values of
+  your own*, and the quick start has two lines.
+- **Two things were only in the README and moved to the reference**: that editing a `description` alone
+  rebuilds its bundle (ADR-0032), and why the `@JsonProperty` names are needed. The rest was compared
+  section by section with the reference and was there already.
+- **The watcher's latency is no longer in the README.** The reference has the figures and the machine.
+
+**Verified:** each of the 8 HOCON blocks builds a registry, with placeholder keys. `local.conf` over the
+block with every key, as *Layers* shows them, builds with no `ANTHROPIC_API_KEY` in the environment. The
+Java of the rewritten sections compiles with `javac --release 17`. `build/check-docs.py` finds no broken
+link.
 
 ### P76 — More services in the catalogue, and more of them tested
 

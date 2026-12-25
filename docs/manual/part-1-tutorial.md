@@ -863,6 +863,7 @@ The reference has the details, in
 
 - **[Part 2 — Reference](part-2-reference.md)** — the complete schema, the full API, what a
   reload guarantees exactly, the provider matrix, and how to add a provider of your own.
+- **[Testing your application](testing.md)** — tests that run offline and cost nothing.
 - **[Troubleshooting](part-2-reference.md#troubleshooting)** — symptoms, causes, fixes.
 - **[Javadoc](https://javadoc.io/doc/io.github.maxtrezzi/modelrack4j-core)** — of the published
   releases.

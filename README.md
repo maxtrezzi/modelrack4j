@@ -27,14 +27,13 @@ String answer = registry.get("SL").chatModel().chat("Why is the sky blue?");
 **Hosted and local models, side by side.** The providers are OpenAI, Anthropic, Gemini, GLM,
 Mistral and **Ollama**, which runs models on your own machine with no key and no cost. Any
 other server that speaks the **OpenAI protocol** — LocalAI, llama.cpp's server, vLLM, LM
-Studio — is reached
-through `provider = openai` and a `base-url`, with no key unless the server asks for one. See
-[Providers](#providers).
+Studio — is reached through `provider = openai` and a `base-url`, with no key unless the server
+asks for one. See [Providers](#providers).
 
 That is the whole idea. A block can also carry [values of your own](#values-of-your-own), and
 **your code can put [rules on what the files may set](#key-rules) whenever there is a
 configuration value you do not want changed from a file**. [Quick start](#quick-start) has the
-dependencies and the full schema.
+dependencies and a first file, and [Configuration](#configuration) has every key.
 
 > **Unofficial and independent.** modelrack4j is not affiliated with, endorsed by, or part
 > of the LangChain4j project. It depends on LangChain4j; it does not speak for it. That is
@@ -313,39 +312,8 @@ try (var registry = LlmRegistry.builder()
 | `customProperties()` | `T` | a handler is registered; `null` otherwise |
 | `policyEffects()` | `List<PolicyEffect>` | always; empty when no [key rule](#key-rules) changed the block |
 
-**The type parameter.** `LlmRegistry`, `LlmBundle` and `LlmSnapshot` all carry one, and it
-holds whatever your handler makes of a block's [`custom-properties`](#values-of-your-own).
-The examples so far register no handler, so there is nothing of yours to hand back: the `var`
-above is an `LlmRegistry<Void>`, which is where `LlmRegistry.builder()` starts. Register one
-and the same chain is typed to your own class:
-
-```java
-record SupportProps(@JsonProperty("prompt-id") String promptId,
-                    @JsonProperty("max-retries") int maxRetries) { }
-
-LlmRegistry<SupportProps> registry = LlmRegistry.builder()
-        .configFiles(files)
-        .customPropertiesHandler(config -> mapper.readValue(
-                config.customPropertiesText(), SupportProps.class))
-        .build();
-
-SupportProps props = registry.get("SUPPORT").customProperties();
-```
-
-One call retypes the whole chain — the builder, the registry, its bundles
-(`LlmBundle<SupportProps>`) and its snapshots (`LlmSnapshot<SupportProps>`). The
-`@JsonProperty` names are needed because a configuration key is `prompt-id` while a record
-component is `promptId`; without them Jackson refuses the block, and the library reports
-*"llm.SUPPORT: the custom-properties handler rejected this configuration"* with Jackson's own
-message as the cause. A mapper set to `PropertyNamingStrategies.KEBAB_CASE` does the same job
-for a whole class. [Values of your own](#values-of-your-own) has the configuration block this
-reads, and what a refusal does to a reload.
-
-`var` carries the type without showing it, which is what the examples here use wherever no
-handler is registered — the alternative reads `LlmRegistry<Void>`, which is more to type and
-says less. A field or a method parameter has no `var`, so those write the name out: the
-`Council` example below is `LlmRegistry<Void>` for that reason, not because a field is
-special.
+`T` is the type of [your own values](#values-of-your-own). Without them it is `Void`, so the
+`var` above is an `LlmRegistry<Void>`.
 
 ### Runnable examples
 
@@ -436,121 +404,112 @@ name later picks the old state back up. Call the same clean-up from both, driven
 
 ---
 
-## Configuration reference
+## Configuration
 
-Every named block lives under the `llm` root. Names are yours: `SL`, `CR`,
-`summariser-eu`, anything.
+Every block lives under the `llm` root, and its name is yours: `SL`, `CR`, `summariser-eu`,
+anything. This one has every key a block can have, except the two for
+[`token-window` memory](#memory):
 
-| Key | Type | Default | Notes |
-|---|---|---|---|
-| `description` | string | *none* | a short human-readable note; see below |
-| `provider` | string | *required* | must match a `ProviderFactory` on the classpath |
-| `api-key` | string | *depends on the provider* | use `${VAR}`; see [Providers](#providers) |
-| `base-url` | string | *the provider's own address* | the server to call; see [Providers](#providers) |
-| `model-name` | string | *required* | the provider's own model identifier |
-| `temperature` | number | *provider's own* | 0.0–2.0; omitted means "don't set it" |
-| `timeout` | duration | `60s` | HOCON durations: `30s`, `2m` |
-| `streaming` | boolean | `false` | builds a `StreamingChatModel` alongside |
-| `log-requests` | boolean | `false` | **prompts, and therefore user data, into your logs** |
-| `log-responses` | boolean | `false` | same caveat |
-| `memory.type` | string | *no memory* | `message-window` or `token-window` |
-| `memory.max-messages` | int | — | required by `message-window` |
-| `memory.max-tokens` | int | — | required by `token-window` |
-| `memory.allow-remote-token-counting` | boolean | `false` | see [Memory](#memory) |
-| `moderation.enabled` | boolean | `false` | builds a `ModerationModel` |
-| `custom-properties` | block | *empty* | values of your own, carried and never read; see below |
+```hocon
+# llm.conf
+llm.SL {
+  description   = "the everyday answer"            # for people: the library never reads it
+  provider      = anthropic                        # required
+  model-name    = "claude-sonnet-4-6"              # required, and sent to the provider as it is
+  api-key       = ${ANTHROPIC_API_KEY}             # required by most providers
+  base-url      = "https://gateway.example.com/v1" # call this server, not the vendor's own
+  temperature   = 0.2                              # without it, the provider's own default
+  timeout       = 60s                              # the default
+  streaming     = true                             # adds a StreamingChatModel
+  memory        { type = message-window, max-messages = 20 }  # adds a ChatMemoryProvider
+  moderation    { enabled = false }                # true adds a ModerationModel, if there is one
+  log-requests  = false                            # true writes your users' text in the logs
+  log-responses = false                            # the same
+  custom-properties { prompt-id = "support-v3" }   # values of your own
+}
+```
 
-**`description` is for whoever did not write the file.** Names like `SL` and `CR` are
-convenient to type and say nothing on their own, so a block can carry one line explaining
-what it is for. Nothing in the library reads it — it is there for your own operators, your
-own admin screens, and the console example's menu. Two rules worth knowing: a present but
-**blank** description is rejected as a mistake, and a higher layer can clear a description
-set in a lower layer with `description = null`, which removes the key outright.
+**A misspelled key is an error, and the message says where it is:**
 
-Because it is part of `LlmConfig`, editing a description alone counts as a change and
-rebuilds that one bundle on reload. That is deliberate — see
-[ADR-0032](docs/adr/0032-description-is-part-of-the-config-record.md).
+```
+llm.SL has a key this library does not know:
+  temperatur (/etc/myapp/llm.conf: 6)
+Check the spelling. Values your own application reads belong in the block's custom-properties
+section, which this library carries without reading.
+```
 
-**Model names are strings, and nothing here validates them.** `model-name` is passed
-straight to the provider's builder. LangChain4j ships model-name *enums*, but they are a
-convenience rather than a whitelist, and being compiled at release time they lag the
-providers — a model released after LangChain4j 1.25.0 works perfectly well through this
-library. The examples above use `claude-sonnet-5`, which no enum in the pinned jar lists,
-alongside `gpt-5.1`, which one does. The trade is that a typo surfaces as the provider's own
-error on the first request rather than at load time.
+The reference has the type, the default and the limits of [every key](docs/manual/part-2-reference.md#every-key).
 
-Omitting a key is meaningful: no `temperature` means the provider's default, no `memory`
-block means no `ChatMemoryProvider` is built at all, no `moderation` block means no
-moderation model. The defaults above are the ones in
-[`modelrack4j-reference.conf`](modelrack4j-core/src/main/resources/modelrack4j-reference.conf).
+### Layers
+
+Give the registry several files, and the last one wins. So one file goes to production, and a
+developer keeps a small one that changes only what is different on their machine:
+
+```java
+var registry = LlmRegistry.builder()
+        .configFiles(List.of(Path.of("llm.conf"), Path.of("local.conf")))
+        .build();
+```
+
+```hocon
+# local.conf — the same SL, on a model of your own machine. null removes the key.
+llm.SL { provider = ollama, base-url = "http://localhost:11434", api-key = null, model-name = "llama3.2" }
+```
+
+All the files are merged before any `${VAR}` is read, so the `${ANTHROPIC_API_KEY}` that `SL` has in
+production is never asked for here. See [Layering](docs/manual/part-2-reference.md#layering).
+
+**A layer does not have to be a file.** It can be [a database row or a value from a configuration
+service](docs/manual/part-2-reference.md#configuration-that-is-not-a-file), and your application can
+write one back:
+
+```java
+registry.store(row, newText);   // checked first, then applied, and only then saved
+```
+
+If the new text would not load, nothing is saved and nothing changes. See
+[Storing a layer back](docs/manual/part-2-reference.md#storing-a-layer-back).
 
 ### Values of your own
 
-A block may carry a few values that belong to that connection but that this library has no
-business understanding — which prompt template, how many retries, when to escalate:
+Some values belong to a model but mean nothing to this library: which prompt to use, how many times
+to retry. Keep them in the same block, and get them back as an object of yours:
 
 ```hocon
 llm.SUPPORT {
-  provider = openai
-  api-key = ${OPENAI_API_KEY}
+  provider   = openai
+  api-key    = ${OPENAI_API_KEY}
   model-name = "gpt-6.1-terra"
-
   custom-properties { prompt-id = "support-v3", max-retries = 3 }
 }
 ```
 
-The library renders that block as JSON and hands you the text; it never reads inside it.
-
 ```java
-String json = registry.get("SUPPORT").customPropertiesText();   // "{}" when there is none
-```
+record SupportProps(@JsonProperty("prompt-id") String promptId,
+                    @JsonProperty("max-retries") int maxRetries) { }
 
-Register a handler and it becomes an object of yours, checked *inside* the reload:
-
-```java
 LlmRegistry<SupportProps> registry = LlmRegistry.builder()
-        .configFiles(List.of(base, local))
-        .customPropertiesHandler(config -> mapper.readValue(
+        .configFiles(List.of(Path.of("llm.conf")))
+        .customPropertiesHandler(config -> mapper.readValue(      // your Jackson mapper, or any parser
                 config.customPropertiesText(), SupportProps.class))
         .build();
 
-SupportProps props = registry.get("SUPPORT").customProperties();
+int retries = registry.get("SUPPORT").customProperties().maxRetries();
 ```
 
-`SupportProps` is the record from [step 3](#3-use-it), where the `@JsonProperty` names that
-map `prompt-id` onto `promptId` are also explained.
-
-**The handler runs for every configuration, not only the ones carrying the section.** A block
-without `custom-properties` reaches it as `"{}"`, so the registry above gives a name like `SL`
-a `SupportProps[promptId=null, maxRetries=0]` instead of skipping it. That is deliberate: a
-rule such as *"an openai block must name a prompt id"* is broken by exactly the block that
-leaves the section out, so skipping those would skip the rule. The handler is given the whole
-`LlmConfig`, so one that should apply to some names only branches on `config.name()` or
-`config.provider()`.
-
-That is the reason to put them here rather than in a file of your own: **parsing is
-validation**. A reload carrying a property your application cannot use is rejected whole, so it
-can never leave a new prompt template beside an old model.
-
-**A key the table above does not list is an error**, naming the layer and the line it came
-from, so a misspelled `temperatur` is caught rather than silently ignored. Anything inside
-`custom-properties` is yours, and is never checked.
+**Your code runs inside the reload.** If it refuses a value, the whole reload is refused, so a new
+prompt never runs beside an old model. See
+[Values of your own](docs/manual/part-2-reference.md#values-of-your-own).
 
 ### Key rules
 
-Moving model settings into a file makes them easy to change, but some settings still belong to
-the application because the wrong value breaks it or violates a rule it cannot relax: a model
-that rejects a non-default `temperature` at the first request, a production requirement that
-request logging stays off because prompts carry user data, or a block whose prompt design fixes
-its sampling settings.
-
-Declare those constraints in Java with a `KeyPolicy` and pass it to the builder:
+A file is easy to change, and some values must not change: a model may refuse any `temperature`, and
+request logging may be forbidden in production because prompts carry user data. Say so in Java:
 
 ```java
 KeyPolicy policy = KeyPolicy.builder()
         .forModel("claude-sonnet-5*", ConfigKey.TEMPERATURE, KeyRule.reject())
         .forAll(ConfigKey.LOG_REQUESTS, KeyRule.force(false))
-        .forBlock("SUPPORT", ConfigKey.TEMPERATURE, KeyRule.ignore())
         .forAll(ConfigKey.TIMEOUT, KeyRule.defaultTo(Duration.ofSeconds(30)))
         .build();
 
@@ -560,115 +519,17 @@ var registry = LlmRegistry.builder()
         .build();
 ```
 
-Each rule picks a scope (`forAll`, `forProvider`, `forBlock` or `forModel` with `*`), a key from
-`ConfigKey`, and one of four actions:
+A rule can `reject`, `ignore`, `force` or give a default to a key, for one block, some models, one
+provider or everything. No file can change a rule. `./run-rules.sh` shows all four with no API key,
+and the reference has [the details](docs/manual/part-2-reference.md#key-rules).
 
-- **`reject()`** — a block that sets the key fails to load, naming the key, the file and line,
-  and the rule. On a reload or a `store()`, the bad text is refused and the previous
-  configuration stays live.
-- **`ignore()`** — the key is removed from the block, so the library's default or the provider's
-  own value applies, and a `WARN` is logged.
-- **`force(value)`** — the key always has that value, whatever the file writes. If the file
-  wrote a different value, a `WARN` is logged — including on a reload where nothing live changed.
-- **`defaultTo(value)`** — the application's value applies when the file does not set the key,
-  ahead of the library's own defaults (such as `timeout = 60s`).
+### Memory
 
-Rules live only in code — a configuration file cannot declare, change or remove them, which is
-what protects the application from its file. They run on each block as the layers wrote it,
-before the library's defaults are added, and forced and default values go through the same
-validation as written ones.
-
-**The order matters: for each key, the first rule that covers the block decides.** Put the
-narrower rule before the wider one. A rule that can never apply, because an earlier rule on the
-same key covers every block or has the same scope, is refused with an
-`IllegalArgumentException` when you add it.
-
-What the rules changed on each block is visible on the bundle through `bundle.policyEffects()`
-(`IGNORED`, `FORCED` or `DEFAULTED`, without the value). Run `./run-rules.sh` to see all
-four actions offline with no API key, and see
-[Key rules](docs/manual/part-2-reference.md#key-rules) in the reference for every key, scope and
-redaction rule.
-
-### Layering
-
-Files are listed **lowest precedence first**; the last one wins on conflict.
-
-```java
-LlmRegistry.builder()
-        .configFiles(List.of(
-                Path.of("/etc/myapp/defaults.conf"),   // baseline, in the image
-                Path.of("/etc/myapp/prod.conf"),       // environment
-                Path.of("./local.conf")))              // developer override
-        .build();
-```
-
-```hocon
-# defaults.conf — the key exists, but nothing can supply it here
-llm {
-  SL { provider = anthropic, model-name = "claude-sonnet-5", api-key = ${ANTHROPIC_API_KEY} }
-}
-
-# local.conf — a developer with no key, using a model on their own machine
-llm {
-  SL {
-    provider   = ollama
-    api-key    = null                       # Ollama takes no key; null removes it
-    base-url   = "http://localhost:11434"
-    model-name = "llama3.2"
-  }
-}
-```
-
-That works because all layers are **merged first and resolved exactly once**.
-`${ANTHROPIC_API_KEY}` in the lower layer is never resolved, because the higher layer cleared
-that key with `null` before resolution ran.
-
-Substitutions also see the merged result, so a lower layer may refer to a key only a higher
-layer defines.
-
-### Layers that are not files
-
-A layer can also be a row in a database or a value from a configuration service. Give the
-registry `sources(...)` instead of `configFiles(...)`, and tell it when to re-read:
-
-```java
-ConfigSource row = new ConfigSource() {
-    public String id()   { return "llm_config#42"; }   // a label for error messages
-    public String text() { return jdbc.readConfigText(42); }
-};
-
-var registry = LlmRegistry.builder()
-        .sources(List.of(ConfigSource.ofFile(basePath), row))
-        .build();
-
-jdbc.updateConfigText(42, newText);
-registry.reload();   // nothing watches a database row, so you say when
-```
-
-Files and other sources mix in one list, in the same order. `reload()` returns what changed,
-or nothing when the configuration turns out to be the same. `watch(true)` still works here:
-it watches the layers that are files — `basePath` above — and leaves the row to you. See the
-[reference](docs/manual/part-2-reference.md#configuration-that-is-not-a-file).
-
-### Writing a layer back
-
-The two lines above save first and validate second, so an invalid text is already in the row
-when the reload rejects it, and the next start fails. `store` does it the other way round:
-
-```java
-registry.store(row, newText);   // validated, applied, and only then saved
-```
-
-Nothing is written and nothing changes if the text would not load; if saving itself fails,
-the previous configuration comes back and the call throws. A store raises no reload event —
-the caller already knows what changed, and is given it as the return value. The target has to
-be a `WritableConfigSource`, which is the interface above plus a `write(String)` method;
-`ConfigSource.ofWritableFile(path)` gives you one for a file, and `registry.writableSources()`
-hands back the layers you may write, so code that receives only the registry can find the
-target by itself. Where more than one writer is
-possible, `storeIfUnchanged(layer, base, newText)`
-refuses instead of erasing somebody else's change. See
-[Storing a layer back](docs/manual/part-2-reference.md#storing-a-layer-back).
+`message-window` keeps the last messages and works with every provider. `token-window` keeps the last
+tokens, so the provider has to count them. OpenAI counts on your machine. Anthropic and Gemini count
+with a **billed call over the network**, so the block is refused until you write
+`allow-remote-token-counting = true`. The others cannot count, and the block is refused. See
+[Memory](docs/manual/part-2-reference.md#memory).
 
 ---
 
@@ -676,274 +537,106 @@ refuses instead of erasing somebody else's change. See
 
 ```java
 var registry = LlmRegistry.builder()
-        .configFiles(files)
+        .configFiles(List.of(Path.of("llm.conf")))
         .watch(true)                        // off by default
-        .debounce(Duration.ofMillis(300))   // the default
         .build();
 
-registry.onReload(change ->
-        log.info("reloaded: updated={} added={} removed={}",
+registry.onReload(change ->                 // optional: get() already returns the new models
+        log.info("updated={} added={} removed={}",
                 change.updated(), change.added(), change.removed()));
-
-registry.onReloadFailure(failure ->
-        log.error("config rejected, previous snapshot still live", failure.cause()));
 ```
 
-**What a reload guarantees:**
+Save the file, and after a short wait `get()` returns the new models. The wait is 300 ms unless you
+change it, so that a file is not read half-written. What you can rely on:
 
-- **Ask for consistency when you need it.** `registry.get(name)` reads the live
-  configuration on every call — that is what makes reload work, and it means **a reload can
-  land between two consecutive calls**, so they return models built from two different
-  generations of the configuration. Rare (measured at roughly two per million read pairs
-  under a reload every few milliseconds, on an AMD Ryzen 7 7840HS running Temurin 25) but
-  reproducible, and a correctness hazard wherever several models must agree. Where they must, take a snapshot:
+- **All or nothing.** The new configuration is read, checked and built before anything changes. If
+  one block is wrong, every block stays as it was, and the reason is in your log and in
+  `onReloadFailure`.
+- **Only what changed is rebuilt.** Edit `SL`, and `SH` is still the same object.
+- **It works with the ways files really change**: an editor that writes a copy and renames it, a
+  Kubernetes ConfigMap, a directory that is replaced. The reference lists
+  [what is noticed, and the two cases that are not](docs/manual/part-2-reference.md#the-watcher).
+- **Several models can agree.** A reload can happen between two calls to `get()`. When two models
+  must come from the same version of the file, take a snapshot, one for each piece of work:
 
   ```java
-  var models = registry.snapshot();           // one read of the current generation
+  var models = registry.snapshot();
   var fast = models.get("SL");
-  var deep = models.get("SH");                // guaranteed same generation as fast
+  var deep = models.get("SH");                // the same version as fast, always
   ```
 
-  A snapshot never updates — take one per unit of work, not one at startup, or you have
-  re-created the caching trap above. See
-  [ADR-0038](docs/adr/0038-snapshot-gives-callers-the-atomicity-the-swap-already-has.md).
-
-- **All or nothing, across the whole snapshot.** Every layer is re-parsed, re-validated and
-  every changed bundle rebuilt in a staging area. If anything fails anywhere — a parse
-  error, a validation failure, a provider builder throwing — *nothing* swaps, the previous
-  snapshot stays live, and `onReloadFailure` fires once. A half-applied config never exists.
-- **One callback per reload, never one per name.** Two callbacks would let an application
-  observe a new `SL` beside an old `SH`, which is a correctness hazard for multi-model flows.
-- **Unchanged blocks keep the same object.** The diff is record equality on the parsed
-  config and on any key-rule effects, so editing `SL` rebuilds `SL` and hands back the identical
-  `SH` instance.
-- **A callback means something changed.** A save that resolves to an identical snapshot
-  swaps nothing and notifies nobody. It is not a heartbeat.
-- **A listener that throws cannot break reloading.** Exceptions are caught and logged; the
-  next reload still runs.
-
-**Names come and go.** A name removed from the configuration is removed from the registry,
-and `get()` on it then throws `UnknownConfigurationException`. Superseded bundles are **not**
-closed — in-flight requests may still be holding them.
-
-`LlmRegistry` is `AutoCloseable`; closing it stops the (daemon) watcher thread. With
-`watch(false)` — the default — no thread is started at all.
-
-### Logging
-
-Core logs through **`slf4j-api`** and ships no binding — add your own (Logback, `slf4j-simple`,
-whatever you already use), or SLF4J prints its no-provider notice and everything below is
-discarded.
-
-These are logged on the thread that caused them — the watcher's, or the one that called
-`reload()`:
-
-- **A rejected reload**, at `WARN` from `io.github.maxtrezzi.modelrack4j.LlmRegistry`, with
-  the cause. Your `onReloadFailure` listeners are told as well, and a rejection that came
-  from your own `reload()` reaches you as an exception too — but it is logged whether or not
-  either of those applies, which matters more than it sounds: a typo in a config file does
-  not delay one reload, it makes *every* later edit to that file fail the same way, and when
-  the watcher thread is the one that found it, the log is the only place it appears.
-- **An `onReload` or `onReloadFailure` listener that threw**, at `ERROR`. The reload itself is
-  unaffected. Nothing else reports this: the exception is caught so that one bad listener
-  cannot stop the others.
-
-A `store()` that is refused does neither: it logs no rejection and calls no listener. It throws,
-and its caller has the exception.
-
-The reference has [the full table](docs/manual/part-2-reference.md#logging), including what
-[key rules](#key-rules) and writing a layer back log.
-
-Successful reloads are not logged. If you want that, register `onReload` and log what it
-gives you.
-
-### What the watcher handles
-
-| Case | Handled |
-|---|---|
-| In-place rewrite | ✅ |
-| Editor writing temp-file-then-rename | ✅ arrives as `ENTRY_CREATE`; the `.tmp` events are discarded |
-| A burst of events from one save | ✅ collapsed by the debounce |
-| Kubernetes ConfigMap symlink swap | ✅ the symlink's own directory is watched, and no event in that swap is named after your config file |
-| A watched directory deleted and recreated | ✅ re-registered, retried once a second |
-| A watched directory renamed away and replaced, or a symbolic link on the way to it that is switched to another directory | ✅ noticed by a check that runs once a second |
-| Your configured file is a symbolic link into **another** directory, and you edit the file it points at | ❌ no event reaches the watched directory: replace the link, or configure the real path |
-| On Windows, a watched directory renamed away and replaced | ❌ Java gets no identifier for a directory there, so the replacement is not noticed |
-
-### Latency
-
-Measured on **one Linux machine** — AMD Ryzen 7 7840HS, ext4 on NVMe, Pop!_OS 24.04
-(kernel 7.0.11), Temurin 25 — over inotify, write → event observed, 20 samples:
-
-| min | median | max |
-|---|---|---|
-| 0.37 ms | **0.50 ms** | 0.63 ms |
-
-One machine is not a benchmark. Read it as *the notification is push-based and costs well
-under a millisecond here*, not as a number your hardware will repeat — a slower disk or a
-loaded machine moves it, and nothing in the design depends on where it lands.
-
-What you actually wait for is the debounce, so a save is live roughly 300 ms later by
-default. Events for one logical write arrived within ~2.5 ms on the same machine, which is
-the burst the 300 ms default is chosen to cover; lowering it below the time your writer takes
-to finish produces reloads of half-written files, which are rejected as failures rather than
-applied.
-
-> **macOS is not measured.** The JDK's `WatchService` there is polling-based internally, so
-> latency is expected to be substantially higher — on the order of seconds, not
-> sub-millisecond. This project has no macOS machine, and rather than quote an unverified
-> figure it says so openly: **if you run on macOS, measure it yourself.** Nothing about the
-> design depends on the answer; only this paragraph does.
+A name that you remove from the file is removed from the registry, and `get()` on it then throws
+`UnknownConfigurationException`. The messages go to SLF4J, so add a binding such as Logback to see them.
+The reference has [every guarantee](docs/manual/part-2-reference.md#reload-semantics),
+[the latency](docs/manual/part-2-reference.md#latency) and
+[the log messages](docs/manual/part-2-reference.md#logging).
 
 ---
 
 ## Providers
 
-Each provider is its own module. Core takes **no** provider artifact, ever, so an
-application configuring only Anthropic never has OpenAI's dependencies on its classpath.
+One module each, so an application that uses only Anthropic never has OpenAI's dependencies. All six
+have chat and streaming:
 
-**Another service** — Kimi, DeepSeek, Groq, OpenRouter, Together, xAI — is often reached
-through `openai` or `anthropic` with a `base-url`. The
-[catalogue of providers and compatible services](docs/manual/providers.md) gives the address
-and an example for each, and says whether a row was tested or only declared by the vendor.
+| `provider =` | Moderation | Token counting | `api-key` | `base-url` |
+|---|---|---|---|---|
+| `openai` | ✅ | on your machine | optional | optional |
+| `anthropic` | ❌ | a billed call | required | optional |
+| `gemini` | ❌ | a billed call | required | optional |
+| `glm` | ❌ | ❌ | required | optional |
+| `mistral` | ✅ | ❌ | required | optional |
+| `ollama` | ❌ | ❌ | **not allowed** | required |
 
-| Module | `provider =` | Chat | Streaming | Moderation | Token estimation | `api-key` | `base-url` |
-|---|---|---|---|---|---|---|---|
-| `modelrack4j-provider-openai` | `openai` | ✅ | ✅ | ✅ | **local** | optional | optional |
-| `modelrack4j-provider-anthropic` | `anthropic` | ✅ | ✅ | ❌ | remote | required | optional |
-| `modelrack4j-provider-gemini` | `gemini` | ✅ | ✅ | ❌ | remote | required | optional |
-| `modelrack4j-provider-glm` | `glm` | ✅ | ✅ | ❌ | none | required | optional |
-| `modelrack4j-provider-ollama` | `ollama` | ✅ | ✅ | ❌ | none | **not allowed** | required |
-| `modelrack4j-provider-mistral` | `mistral` | ✅ | ✅ | ✅ | none | required | optional |
+A block that asks for something its provider does not have is refused when the file loads, and the
+message says why.
 
-Read out of the LangChain4j 1.25.0 artifacts, not from documentation. Gemini is the stable
-`langchain4j-google-ai-gemini` module; GLM comes from `langchain4j-community-zhipu-ai`,
-which is released on the community cycle, separately from the stable modules. Ollama and
-Mistral are the stable `langchain4j-ollama` and `langchain4j-mistral-ai` modules.
-
-Capabilities are enforced at load time. `moderation { enabled = true }` on Anthropic,
-Gemini, GLM or Ollama is a configuration error naming the block, not an empty `Optional` you
-discover at runtime. The same is true of the last two columns: a block that leaves out a
-required `api-key` is refused when it loads.
-
-**`base-url` changes which server a block calls.** Without it, each provider calls the
-vendor's own address. With it, every model the block builds calls that address instead —
-the chat model, the streaming model, and also the moderation model and a remote token
-counter, so a block behind a proxy sends nothing to the vendor directly.
+**Kimi, DeepSeek, Groq, OpenRouter, Together, xAI and others** work through `openai` or `anthropic`
+with a `base-url`. The [catalogue](docs/manual/providers.md) has the address and an example for each,
+and says whether we tested it or the vendor declares it.
 
 ### Local models and OpenAI-compatible servers
 
-There are two ways to reach a model on your own machine or network, and neither needs a key:
-
-| Your server | `provider` | `base-url` | `api-key` |
-|---|---|---|---|
-| Ollama | `ollama` | `http://localhost:11434` | not allowed |
-| Anything that speaks the OpenAI protocol — LocalAI, llama.cpp's server, vLLM, LM Studio, and Ollama too | `openai` | its OpenAI-compatible address, for Ollama `http://localhost:11434/v1` | leave it out, unless the server checks one |
+No key, no cost:
 
 ```hocon
 llm {
-  LOCAL      { provider = ollama, base-url = "http://localhost:11434",    model-name = "llama3.2" }
-  OPENAI-API { provider = openai, base-url = "http://localhost:11434/v1", model-name = "llama3.2" }
+  LOCAL  { provider = ollama, base-url = "http://localhost:11434",   model-name = "llama3.2" }
+  SERVER { provider = openai, base-url = "http://localhost:8080/v1", model-name = "my-model" }
 }
 ```
 
-**For Ollama, prefer `provider = ollama`.** Both work, but the Ollama provider knows what Ollama
-cannot do: moderation and `token-window` memory are refused when the file loads, and the
-message says why. Through `provider = openai` the block keeps OpenAI's options. Moderation is
-then built, and fails on the first request if the server has no moderation endpoint;
-`token-window` is refused too, but by a message about OpenAI's tokenizers, which do not know a
-model called `llama3.2`. For every other server, `provider = openai` is the way, because the
-OpenAI client sends a key only when it has one.
+Use `ollama` for Ollama, and `openai` for any other server that speaks the OpenAI protocol: LocalAI,
+llama.cpp's server, vLLM, LM Studio. See
+[Local models](docs/manual/part-2-reference.md#local-models-and-openai-compatible-servers-base-url).
 
-An `openai` block with neither `api-key` nor `base-url` is refused, because without an address
-it calls `api.openai.com`, which needs a key. The shipped
-[`local-models.conf`](modelrack4j-examples/src/main/resources/local-models.conf) has both
-blocks above, ready for `./run-chat.sh`.
+### Two things to know
 
-### Notes
+- **A failed call throws the provider's own exception**, not ours. `LangChain4jException` covers the
+  errors a server answers with, whichever provider you choose. A server that cannot be reached is
+  different: see [Exceptions](docs/manual/part-2-reference.md#exceptions).
+- **LangChain4j does not stop a flagged message on the `AiServices` streaming path.** If you stream
+  and moderate, [ask the moderation model yourself](docs/manual/part-2-reference.md#providers) first.
 
-Three provider notes worth knowing before you hit them:
+You can also [add a provider of your own](docs/manual/part-2-reference.md#adding-a-provider): one
+class, and one line that registers it.
 
-- **Moderation blocks nothing on the `AiServices` streaming path.** With `streaming = true`,
-  `moderation.enabled = true` and an AiService method marked `@Moderate`, LangChain4j 1.25.0
-  sends the user's text to the moderation model and then ignores the answer, so a flagged
-  message is still answered. This library only builds the objects, so it cannot change that, and
-  LangChain4j closed the report as *not planned*
-  ([#2779](https://github.com/langchain4j/langchain4j/issues/2779)). To moderate a streamed
-  chat, call `bundle.moderationModel()` yourself before you send the message, as `ConsoleChat`
-  does.
-- **GLM has no whole-call timeout.** Its client's `callTimeout` and `writeTimeout` are
-  deprecated and marked for removal upstream, so the schema's single `timeout` is applied to
-  connect and read only.
-- **Swapping a provider in config does not swap your error handling.** What a *failing* call
-  throws is the provider's, not this library's, and the types differ: an out-of-credit account
-  is `RateLimitException` on OpenAI and `ZhipuAiException` on GLM — the same condition, two
-  types. Catch `dev.langchain4j.exception.LangChain4jException` for an error the server
-  answers with, which survives a swap; anything finer is provider-specific. A server that
-  cannot be reached is different: OpenAI and Ollama then throw a plain `RuntimeException`
-  caused by `java.net.ConnectException`, so catch that too — with a local server that is not
-  running, it is the first error you meet. The guarantee covers construction, not invocation
-  ([ADR-0033](docs/adr/0033-provider-exceptions-pass-through-untranslated.md)).
+### Listeners on the models
 
-### Adding a provider
-
-Implement `io.github.maxtrezzi.modelrack4j.spi.ProviderFactory` and register it in
-`META-INF/services/io.github.maxtrezzi.modelrack4j.spi.ProviderFactory`. The one method that
-is not obvious is `tokenEstimation()`: it reports `ABSENT`, `LOCAL` or `REMOTE`, not a
-boolean, because availability is not what varies — cost is. `apiKeyRequirement()` and
-`baseUrlRequirement()` say whether a block may set each key and whether it must:
-`FORBIDDEN`, `OPTIONAL` or `MANDATORY`. Neither has a default, so you decide both. Each model
-has two `create` methods, and the registry calls the one that also takes a `ModelContext`:
-build the model there, and pass the listeners it carries to the model's builder. The
-reference shows [the whole interface](docs/manual/part-2-reference.md#adding-a-provider).
-
----
-
-## Memory
-
-`message-window` counts messages and works everywhere.
-
-`token-window` calls the provider's `TokenCountEstimator` on eviction, and what that costs
-depends entirely on the provider:
-
-| The provider counts | Behaviour |
-|---|---|
-| **locally** (OpenAI) | built, with no extra configuration |
-| **remotely** (Anthropic, Gemini) | **rejected unless you opt in** with `allow-remote-token-counting = true` |
-| **not at all** (GLM, Ollama, Mistral) | rejected outright; the opt-in flag does not apply |
-
-The middle row is the point. On a remote counter, ordinary conversation turns make a billed,
-rate-limited, network-dependent HTTP call inside what the application reasonably assumes is
-in-memory bookkeeping. That is a decision, so it is opted into explicitly, and the rejection
-message names the flag that permits it. On a local counter the flag has no effect rather
-than being an error — one config layer commonly spans several providers.
-
----
-
-## Listeners on the models
-
-The registry builds every model, and builds it again on a reload, so a LangChain4j
-`ChatModelListener` — for logging, for metrics, or one of LangChain4j's observability
-modules — is registered on the builder rather than on a model:
+The registry builds the models, so it also attaches your LangChain4j listeners, for logging or
+metrics, and attaches them again after a reload:
 
 ```java
-var registry = LlmRegistry.builder()
-        .configFiles(List.of(Path.of("llm.conf")))
-        .chatModelListeners(config -> List.of(new RequestLogger(config.name())))  // your class
-        .build();
+.chatModelListeners(config -> List.of(new RequestLogger(config.name())))   // your class
 ```
 
-The function is called for each bundle the registry builds, and gets that configuration. A
-listener is not told which configuration it observes, so pass it the name if it needs one;
-otherwise return the same listener for every configuration. The chat listeners go to the
-chat model and to the streaming chat model. `moderationModelListeners(...)` does the same for
-the moderation model.
+See [Listeners on the models](docs/manual/part-2-reference.md#listeners-on-the-models).
 
-Listeners are not part of the configuration, so they never make a block look changed. A
-listener that throws does not fail the call, because LangChain4j catches what it throws, and
-no listener is called while the registry builds or reloads. See
-[Listeners on the models](docs/manual/part-2-reference.md#listeners-on-the-models) in the
-reference for the details.
+---
+
+## Testing your application
+
+Your tests do not need a key or a network. Check the file you ship, replace the provider with a fake
+one, or test a reload: [Testing your application](docs/manual/testing.md) has the code to copy.
 
 ---
 
@@ -978,7 +671,7 @@ arrives through an AiService whose `@Tool` method was called on the way.
 Two things to know about this path. RAG needs one object the library does not configure — an
 `EmbeddingModel`, which is not in v1: build it yourself and pass it to your retriever, while
 the chat model still comes from the bundle. And on the `AiServices` streaming path LangChain4j
-ignores what the moderation model answers — see [Notes](#notes).
+ignores what the moderation model answers — see [Two things to know](#two-things-to-know).
 
 ---
 
@@ -1020,8 +713,12 @@ CI runs JDK 17 (the floor), 21 and 25.
 
 ## Documentation
 
-- **[`docs/manual/`](docs/manual/README.md)** — the manual: a tutorial built on the runnable
-  examples, then a reference for the schema, the API, reload semantics and troubleshooting.
+- **[`docs/manual/`](docs/manual/README.md)** — the manual:
+  - a [tutorial](docs/manual/part-1-tutorial.md) built on the runnable examples;
+  - a [reference](docs/manual/part-2-reference.md) for the schema, the API, reload semantics and
+    troubleshooting;
+  - the [catalogue of providers](docs/manual/providers.md) and compatible services;
+  - a page on [testing your application](docs/manual/testing.md).
 - **[Javadoc](https://javadoc.io/doc/io.github.maxtrezzi/modelrack4j-core)** — of the published
   releases, on javadoc.io.
 - **[`docs/adr/`](docs/adr/README.md)** — why the library is shaped this way. Every design

@@ -8,8 +8,8 @@ and points here; every ADR that cites the old name still resolves.
 ## Project state
 
 **v1 is complete, the repository is public, and `0.6.0` is the current release.** Ten Maven
-modules and six providers, hot reload, a two-part manual with a provider catalogue beside it,
-and eight runnable examples. M0–M6 are
+modules and six providers, hot reload, a two-part manual with a provider catalogue and a page on
+testing beside it, and eight runnable examples. M0–M6 are
 done: M6's trigger fired on 2026-09-02, when the owner tested the library and judged it
 publishable, and `io.github.maxtrezzi:modelrack4j-*:0.1.0` was signed and published to Maven
 Central the same evening. `0.2.0` followed on 2026-09-07 — custom properties, a closed schema,
@@ -716,9 +716,13 @@ the gap is stated rather than papered over; do not substitute a plausible figure
 
 **A latency figure carries the machine it came from, or it is not quoted at all.** "Measured
 on Linux, 0.50 ms median" tells a reader nothing they can reproduce or compare against: a
-number that depends on the hardware is meaningless without it. The three places that quote
-the watcher figures now name the machine — AMD Ryzen 7 7840HS, ext4 on NVMe, Pop!_OS 24.04
-(kernel 7.0.11), Temurin 25 — and say in the same breath that one machine is not a benchmark.
+number that depends on the hardware is meaningless without it. The reference and the Task 0.8 entry
+quote the watcher figures, and both name the machine — AMD Ryzen 7 7840HS, ext4 on NVMe, Pop!_OS
+24.04 (kernel 7.0.11), Temurin 25 — because one machine is not a benchmark. **The README does not
+quote them, and is not a second reference (P75)**: it has an example and a link for each feature. A
+new detail goes in the reference. `docs/manual/testing.md` is the other page with a rule of its own:
+its Java blocks are copied from the test sources of `modelrack4j-examples`, and `TestingGuideTest`
+fails when the two differ, so change both.
 If you measure something new on this machine, record the machine with it, in `docs/tasks/`.
 
 **Lifecycle (ADR-0014).** A name removed from config is removed from the registry; `get()`

@@ -157,8 +157,8 @@ Phase 0 gates everything else; nothing below M0 should start before its blockers
 | [P71](post-v1.md#p71--060-the-pre-release-check-and-the-release) | 0.6.0: the pre-release check and the release | **Done** — on Maven Central 2026-12-23, verified from an empty local repository and byte for byte against the release build. The check found one breaking change the CHANGELOG did not name, record patterns on `LlmBundle` |
 | [P72](post-v1.md#p72--typesafe-config-1410) | Typesafe Config `1.4.10` | **Done** — target 0.7.0; its refusal printed the block, key included, so the library now writes its own message; ADR-0074 |
 | [P73](post-v1.md#p73--a-fixed-jjwt-impl-by-2027-01-31) | A fixed `jjwt-impl`, by 2027-01-31 | Blocked — on a release of `jjwt` upstream; target 0.7.0. The exception in `osv-scanner.toml` ends on that date either way |
-| [P74](post-v1.md#p74--a-guide-to-testing-an-application-without-a-provider) | A guide to testing an application without a provider | Not started — target 0.7.0 |
-| [P75](post-v1.md#p75--a-shorter-readme) | A shorter README | Not started — target 0.7.0, after P74 |
+| [P74](post-v1.md#p74--a-guide-to-testing-an-application-without-a-provider) | A guide to testing an application without a provider | **Done** — target 0.7.0; the page's code is compiled and run in the build |
+| [P75](post-v1.md#p75--a-shorter-readme) | A shorter README | **Done** — target 0.7.0; 7,543 words to 4,735 |
 | [P76](post-v1.md#p76--more-services-in-the-catalogue-and-more-of-them-tested) | More services in the catalogue, and more of them tested | Not started — target 0.7.0. Adds Cohere, Xinference and Qwen; tests OpenRouter, llama.cpp, LM Studio and LocalAI |
 | [P77](post-v1.md#p77--cohere-a-row-or-a-module) | Cohere: a row or a module | Blocked — on P76, whose calls say whether `provider = openai` is enough; target 0.7.0 |
 | [P78](post-v1.md#p78--xinference-a-row-or-a-module) | Xinference: a row or a module | Blocked — on P76, as P77; target 0.7.0. What was read points to a row and no module |

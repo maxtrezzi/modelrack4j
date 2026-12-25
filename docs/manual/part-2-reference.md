@@ -25,6 +25,7 @@ wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come bac
 | [Providers](#providers) | the capability matrix, local models through Ollama or any OpenAI-compatible server, and adding your own |
 | [Threading and lifecycle](#threading-and-lifecycle) | threads, closing, in-flight requests |
 | [What you still write yourself](#what-you-still-write-yourself) | `AiServices`, tools and RAG on top of a bundle |
+| [Testing your application](testing.md) | a page of its own: a fake provider, a bundle built by hand, a reload in a test |
 | [Out of scope](#out-of-scope) | what this will never do |
 | [Troubleshooting](#troubleshooting) | symptom, cause, fix |
 | [Versioning](#versioning) | what 0.x means here |
@@ -419,6 +420,9 @@ LlmRegistry<SupportProps> registry = LlmRegistry.builder()
 
 SupportProps props = registry.get("SUPPORT").customProperties();
 ```
+
+The names in `@JsonProperty` are needed because the key is `prompt-id` and the component is
+`promptId`. A mapper set to `PropertyNamingStrategies.KEBAB_CASE` does the same for a whole class.
 
 The handler is the reason to use this rather than a configuration file of your own. **Parsing
 is validation**: if your handler cannot produce its object it throws, and the configuration is
@@ -1057,7 +1061,9 @@ cases apart. `baseUrl` is printed, with one part hidden: in an address such as
 printed as `***`.
 
 Value equality on `LlmConfig`, together with `LlmBundle.policyEffects()`, is how a reload decides
-what changed. Every component participates, including `description`.
+what changed. Every component participates, including `description`: editing only that rebuilds the
+one bundle it belongs to
+([ADR-0032](../adr/0032-description-is-part-of-the-config-record.md)).
 
 ### Exceptions
 
@@ -1481,6 +1487,9 @@ not report them and refuses the configuration with a message that names your pro
 it.** Otherwise each calls the other through the default. The compiler does not see it,
 because the default has a body; the registry stops it with an `IllegalStateException` that
 names the factory and the method, instead of a `StackOverflowError`.
+
+The smallest complete provider is the fake one in *[Testing your
+application](testing.md#a-provider-of-your-own)*: it compiles, it runs, and it can be a starting point.
 
 **Report a capability; do not enforce it.** `tokenEstimation()`, `supportsModeration()`,
 `apiKeyRequirement()` and `baseUrlRequirement()` say what your provider can do and needs, and
