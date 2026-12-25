@@ -8565,3 +8565,142 @@ this project's own code. Run against the jars on Central, one version at a time:
 The last column in `0.1.0` is the flaw ADR-0047 fixed in `0.2.0`, which had a CHANGELOG entry and no
 advisory. It shows the resolved value, so there a key from an environment variable is printed too; the
 other columns show `${VAR}` as written. One advisory covers both flaws, since `0.6.0` fixes both.
+
+### P72 — Typesafe Config 1.4.10
+
+**Status:** Not started — target 0.7.0 · **Raised by:** [P71](#p71--060-the-pre-release-check-and-the-release),
+which left it out of 0.6.0 on purpose; taken on by the owner on 2026-12-25
+
+`1.4.10` came out on 2026-11-06 and is the latest on Central. The parent POM is on `1.4.9`. It is a
+patch release that changes what the parser accepts, so it can refuse a file an application uses today.
+
+#### What changes
+
+Both versions run on the same texts, on 2026-12-25:
+
+| Text | `1.4.9` | `1.4.10` |
+|---|---|---|
+| `a = {b=1} foo`, `a = [1,2] foo`, `a = [1,2]foo` | accepted, `foo` dropped in silence | refused |
+| `a = {b=1};` | accepted, `;` dropped in silence | refused |
+| `a = -.33` | the number `-0.33` | the string `"-.33"` |
+| `{b=1} {c=2}`, `[1] [2]`, a comment after `}` | accepted | accepted, same result |
+
+The four `.conf` files in this repository parse with both. Two more changes, read in the upstream pull
+requests and not run here: a `null` in one key's history no longer reaches another key through a
+substitution ([lightbend/config#864](https://github.com/lightbend/config/pull/864)), and
+`ConfigObject.values()` no longer drops equal values
+([lightbend/config#877](https://github.com/lightbend/config/pull/877)).
+
+#### What to do
+
+- Move `typesafe-config.version` in the parent POM and run the whole build.
+- **The refusal must reach the caller in this library's words.** Upstream throws
+  `ConfigException.WrongType`, at parse time or, for `[1] ${x}`, at resolve time. Check that both become
+  a `ConfigValidationException` that names the layer, at `build()`, `reload()` and `store()`, and that a
+  rejected reload keeps the old snapshot. Add the tests that are missing.
+- **Read #864 against what this library does with `null`**: `llm = null` and `llm.<name> = null`
+  (ADR-0058), a custom property a higher layer clears (ADR-0055), and `ConfigLoader.Merged.written`,
+  which key rules use to say where a key is set (ADR-0069).
+- Check that `IncludeDetector` still sees every form of `include`: it depends on the parser's hooks.
+- Check that `temperature = -.33` still loads: `getDouble` converts the string.
+- Re-measure core's `compile` scope and run `build/osv-scan.sh`, as on every bump.
+
+The CHANGELOG entry goes under *Changed*, with the text that is now refused and how to correct it: a
+file with a stray `;` after a block loads today and will stop the application at its next start.
+
+### P73 — A fixed jjwt-impl, by 2027-01-31
+
+**Status:** Blocked — on a fixed release of `jjwt` upstream; the date holds either way · target 0.7.0 ·
+**Raised by:** [P70](#p70--an-advisory-against-jjwt-impl-with-no-fixed-version); taken on by the owner on
+2026-12-25
+
+`osv-scanner.toml` ignores GHSA-j78m-9g88-c867 until 2027-01-31. After that date the
+`known vulnerabilities` check fails on every pull request, so this item has a deadline that does not
+depend on when 0.7.0 ships.
+
+**Looked at on 2026-12-25: nothing to move to.** `0.13.0` is still the latest `jjwt-impl` on Central and
+`1.25.0-beta35` the latest Zhipu client. Two fixes are proposed,
+[jwtk/jjwt#1093](https://github.com/jwtk/jjwt/pull/1093) and
+[jwtk/jjwt#1096](https://github.com/jwtk/jjwt/pull/1096); no maintainer has answered on either, and the
+`0.14.0` milestone has no due date. `0.12.6` and `0.12.7` came out almost fourteen months apart.
+
+#### What to do
+
+Look again around 2027-01-20.
+
+- **If a fixed version is on Central**: manage it in the parent POM's `dependencyManagement`, as ADR-0065
+  did for Jackson, for `jjwt-api`, `jjwt-impl` and `jjwt-jackson` together, because the client depends on
+  the `jjwt` artifact that brings all three. The entry reaches applications through `modelrack4j-bom`.
+  Check that the GLM client still signs a token with it, delete the entry in `osv-scanner.toml`, and
+  name the fixed version in the CHANGELOG.
+- **If there is none**: read the advisory again, confirm that the client still names no parser, and move
+  `ignoreUntil` forward by a few months. Do it before 2027-01-31.
+
+### P74 — A guide to testing an application without a provider
+
+**Status:** Not started — target 0.7.0 · **Raised by:** the documentation review in
+[P69](#p69--review-after-the-refactorings); taken on by the owner on 2026-12-25
+
+No page says how to test an application that uses this library without calling a paid API. A search of the
+README, the manual and `CONTRIBUTING.md` for the subject finds nothing. This project's own answer,
+`FakeProviderFactory`, is in core's test sources and is not published.
+
+#### What an application can use today
+
+- **A `ProviderFactory` of its own in its test sources**, with a `META-INF/services` entry. The registry
+  finds it with `ServiceLoader`, so a test configuration says `provider = fake` and everything else runs
+  for real: layers, key rules, reload, `store()`. This is what core's tests do.
+- **An `LlmBundle` built by hand.** It is a public record, and `LlmConfig.builder()` gives its first
+  component. Enough for a class that takes a bundle and not the registry, since `LlmRegistry` is final.
+- **A local HTTP server behind `base-url`**, for the request itself. The provider tests here do it with a
+  local port.
+- **Ollama**, for a real answer at no cost.
+
+#### What to do
+
+A page in `docs/manual/`, linked from its index, the README and the reference. It opens with which of the
+four to choose, then one complete example for each of the first two. **The examples must compile and run
+in the build**, in `modelrack4j-examples`, so that they do not go stale. Cover a reload in a test: wait
+for the `onReload` callback and not for `get()`, because the swap comes first.
+
+#### Open for the owner
+
+Whether to publish the fake provider as a module, for example `modelrack4j-test`. It would save each
+application about one class, and it is one more artifact that can never be withdrawn. The guide comes
+first, and shows whether the module is needed.
+
+### P75 — A shorter README
+
+**Status:** Not started — target 0.7.0, after
+[P74](#p74--a-guide-to-testing-an-application-without-a-provider) so that it links the new page ·
+**Raised by:** the documentation review in [P69](#p69--review-after-the-refactorings); taken on by the
+owner on 2026-12-25
+
+The README answers *"What is this, do I need it, and how do I start?"*, in the words of the manual's
+index. It has 7,543 words by `wc -w`, and about half of it is a second reference.
+
+Measured on 2026-12-25, in words, code included, without the Markdown signs. *Repeated* is the share in
+runs of eight or more words that the manual also has:
+
+| Part | Words | Repeated |
+|---|---|---|
+| The opening, *Why*, *Should you use this?*, *Quick start*, *Do not cache the bundle*, *Documentation* | 3,065 | 0–16% each |
+| *Configuration reference*, *Hot reload*, *Providers*, *Memory*, *Listeners on the models* | 3,776 | 23–49% each |
+| *What you still write yourself*, *Out of scope*, *Building from source*, *License* | 561 | 0–45% each |
+
+Over the whole file it is 20%. The figure depends on the length of the run: 27% at six words, 13% at
+twelve.
+
+#### What to do
+
+- Keep the first row and the last one. Reduce each section of the middle row to a few lines and a link to
+  the reference.
+- **Before a passage goes, find its content in the reference; if it is not there, move it.** Up to 77% of
+  a section in the middle row is not a copy, so this is the work, and the cut is the easy half.
+- **The warning about caching a bundle stays where it is and as visible as it is** (ADR-0009).
+- Keep the headings other pages link to: *Why*, *Runnable examples*, *Out of scope*, *What you still
+  write yourself*. `build/check-docs.py` finds a broken link between Markdown files.
+
+#### Open for the owner
+
+How short. The parts to keep already add up to about 3,600 words.
