@@ -34,6 +34,9 @@ final class ConfigLoader {
     /** Path holding the documented defaults inside {@code modelrack4j-reference.conf}. */
     private static final String DEFAULTS_PATH = "modelrack4j.defaults";
 
+    /** How Typesafe Config ends its message for a layer whose root is a list or a value. */
+    private static final String NOT_AN_OBJECT_AT_ROOT = "rather than object at file root";
+
     private ConfigLoader() {
     }
 
@@ -84,6 +87,9 @@ final class ConfigLoader {
                 throw new ConfigAccessException(
                         "Configuration source " + layer.source().id() + " cannot be read: "
                                 + e.getMessage(), e);
+            } catch (ConfigException.WrongType e) {
+                throw new ConfigValidationException("Configuration source "
+                        + layer.source().id() + " could not be parsed: " + withoutValues(e));
             } catch (ConfigException e) {
                 // Wrapped so a malformed layer arrives as this library's own failure, which
                 // is what LlmRegistry.build() and reload() document. The message already
@@ -110,10 +116,38 @@ final class ConfigLoader {
                     "A mandatory substitution is unresolved after merging all layers."
                             + " Set the environment variable, or override the value in a"
                             + " higher-precedence layer: " + e.getMessage(), e);
+        } catch (ConfigException.WrongType e) {
+            throw new ConfigValidationException(
+                    "Configuration could not be resolved: " + withoutValues(e));
         } catch (ConfigException e) {
             throw new ConfigValidationException(
                     "Configuration could not be resolved: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Says what is wrong with a value that the parser could not join to the one beside it,
+     * without printing either of them.
+     *
+     * @param e what the parser threw while parsing or resolving
+     * @return the place and the problem, with no value from the configuration
+     * @implNote ADR-0074. Typesafe Config prints both sides in full. For
+     *     {@code SL = { api-key = "..." };} that is the whole block, key included, and at
+     *     resolve time it is the credential a {@code ${VAR}} stood for. The callers do not keep
+     *     {@code e} as the cause either: a logger prints the message of every cause. The other
+     *     message this type carries here, for a layer whose root is a list, names two types and
+     *     no value, so it is kept. The test asks for that message and not for the one to hide,
+     *     so that a message upstream rewords is hidden and not printed.
+     */
+    private static String withoutValues(ConfigException.WrongType e) {
+        if (e.getMessage().endsWith(NOT_AN_OBJECT_AT_ROOT)) {
+            return e.getMessage();
+        }
+        String place = e.origin() == null ? "" : e.origin().description() + ": ";
+        return place + "a { } block or [ ] list that starts here cannot be joined to the value"
+                + " next to it. Look for extra text beside its brackets, such as a ';' or a"
+                + " word, and remove it, or put it on a line of its own if it is another key."
+                + " The values are not shown, because a block can contain an API key.";
     }
 
     /**

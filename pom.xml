@@ -97,7 +97,7 @@
     <langchain4j.version>1.25.0</langchain4j.version>
     <langchain4j.community.version>1.25.0-beta35</langchain4j.community.version>
 
-    <typesafe-config.version>1.4.9</typesafe-config.version>
+    <typesafe-config.version>1.4.10</typesafe-config.version>
     <!--
       Not managed by either LangChain4j BOM, so it is pinned here, and modelrack4j-bom passes the
       pin on to applications. Keep it equal to the version langchain4j-core declares (2.0.20 at

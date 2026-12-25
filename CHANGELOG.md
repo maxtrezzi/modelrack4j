@@ -11,7 +11,33 @@ will not be held back for a major bump until the API settles at `1.0.0`.
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- **Typesafe Config moves from `1.4.9` to `1.4.10`, which refuses some files that load today.** Text
+  beside a `{ }` block or a `[ ]` list used to be dropped in silence. Now it is an error, so an
+  application whose file contains it does not start, and a reload or a `store()` is refused:
+
+  | In the file | Up to `0.6.0` | Now |
+  |---|---|---|
+  | `SL = { ... };` | the `;` was dropped | refused |
+  | `stop = [a, b] c`, inside `custom-properties` | the `c` was dropped | refused |
+  | `SL = { ... } ${x}`, where `x` is a word | the word was dropped | refused |
+
+  **Migration:** remove the text after the bracket, or put it on a line of its own if it is another
+  key. A comment or a comma after the bracket is still fine. `SL { ... };`, without the `=`, was
+  already refused.
+- **The refusal above is in this library's own words, and prints no value**
+  ([ADR-0074](docs/adr/0074-report-a-refused-join-without-its-values.md)). It is a
+  `ConfigValidationException` that names the file and the line where the block starts. Typesafe
+  Config's own message contains the whole block, `api-key` included, so it is not repeated, and the
+  exception has no cause.
+- **Two smaller changes that come with `1.4.10`:**
+  - a number written `-.33`, without the zero, is now text. In `custom-properties` it reaches your
+    code as `"-.33"` and no longer as `-0.33`, as `.33` already did. Write `-0.33`;
+  - a block copied with `${other}` no longer carries a `null` that `other` had before its value. The
+    copy now gets the library's defaults, and merges with what the key already had. Up to `0.6.0`,
+    `llm { SL = ${base} }` failed for a missing `timeout` when `base = null` came before
+    `base { ... }`.
 
 ## [0.6.0] — 2026-12-23
 

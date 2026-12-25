@@ -8568,8 +8568,10 @@ other columns show `${VAR}` as written. One advisory covers both flaws, since `0
 
 ### P72 — Typesafe Config 1.4.10
 
-**Status:** Not started — target 0.7.0 · **Raised by:** [P71](#p71--060-the-pre-release-check-and-the-release),
-which left it out of 0.6.0 on purpose; taken on by the owner on 2026-12-25
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P74 and P75 ·
+**Raised by:** [P71](#p71--060-the-pre-release-check-and-the-release), which left it out of 0.6.0 on
+purpose; taken on by the owner on 2026-12-25 ·
+[ADR-0074](../adr/0074-report-a-refused-join-without-its-values.md)
 
 `1.4.10` came out on 2026-11-06 and is the latest on Central. The parent POM is on `1.4.9`. It is a
 patch release that changes what the parser accepts, so it can refuse a file an application uses today.
@@ -8607,6 +8609,42 @@ substitution ([lightbend/config#864](https://github.com/lightbend/config/pull/86
 
 The CHANGELOG entry goes under *Changed*, with the text that is now refused and how to correct it: a
 file with a stray `;` after a block loads today and will stop the application at its next start.
+
+#### What was found
+
+On 2026-12-25, through the registry and not only through the parser: the same 18 texts, and six layered
+cases, with each version of the jar.
+
+- **The refusal printed the whole block, API key included**, in the exception and in the `WARN` line of a
+  rejected reload. This was not in the list above and is the main result of the item: ADR-0074. The
+  message is now this library's own, with the file and the line and no value, and the exception has no
+  cause.
+- **The refusal arrives as it should**: a `ConfigValidationException` at `build()`, `reload()` and
+  `store()`, while parsing and while resolving. The snapshot stays, the failure listener is called once,
+  and `store()` leaves the file alone.
+- **`a = {b=1};` in the table above is right only with the `=`.** `SL { ... };` was already refused by
+  `1.4.9`. The CHANGELOG says so.
+- **`temperature = -.33` still becomes the number `-0.33`**, and this library then refuses it, because it
+  is below `0.0`. The change is visible in `custom-properties`, where a number becomes a string.
+- **[#864](https://github.com/lightbend/config/pull/864) fixes a case here.** `base = null`, then
+  `base { ... }`, then `SL = ${base}` failed for a missing `timeout`: the copy carried "take nothing from
+  below", so the library's defaults did not reach it. It also changes what a copied block merges with.
+- **The same failure without a substitution is still there, and is a question for the owner:**
+  [D11](open-decisions.md#d11--a-block-that-was-null-before).
+- `null` refusals (ADR-0058), cleared custom properties (ADR-0055) and the place a key rule prints
+  (ADR-0069) give the same answers with both versions.
+- `IncludeDetector` answers the same for all the forms of `include`. It differs on a text that `1.4.10`
+  refuses before it reaches the `include`, which `store()` refuses anyway.
+
+#### Verified
+
+On 2026-12-25, in a cloud container (OpenJDK 21.0.13, Maven 3.9.11):
+
+- `RefusedConcatenationTest`, 12 tests. Without the change in `ConfigLoader`, 10 fail; with `1.4.9`, 6.
+- PIT on `ConfigLoader`: 13 mutants, all killed.
+- Core's `compile` scope: the only line that changes is `config` itself.
+- `build/osv-scan.sh` **did not run**: `api.osv.dev` is not reachable from that container. The
+  `known vulnerabilities` check of the pull request is the one that answers.
 
 ### P73 — A fixed jjwt-impl, by 2027-01-31
 

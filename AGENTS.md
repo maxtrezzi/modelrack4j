@@ -669,7 +669,11 @@ redacted: moving the redaction into `equals` would make a rotated key a configur
 that never reloads, which is why one test asserts both halves at once. The same reasoning
 already guards `ConfigSource.id()`, which the library itself prints, and `FixedConfigSource`,
 whose generated `toString()` printed the whole text of the layer until P69. **A new record that
-holds a layer's text or a resolved value needs its own `toString()`.**
+holds a layer's text or a resolved value needs its own `toString()`.** The parser is the other
+source: `ConfigException.WrongType` prints both values it could not join, which is a whole block with
+its key for `SL = { ... };`. `ConfigLoader.withoutValues` replaces that message, and the exception is
+**not** kept as the cause, because a logger prints every cause (ADR-0074). Do not add the cause back,
+and on a bump of Typesafe Config read which exceptions carry a value.
 
 **Holder API is primary (ADR-0009); reload listeners unsubscribe via `ListenerRegistration`
 (ADR-0072).** `registry.get(name)` always returns the current bundle; listeners are optional
@@ -848,10 +852,10 @@ in-flight requests may still hold them.
 - **`docs/tasks/open-decisions.md` needs the owner.** Ask; do not decide unilaterally. A new
   entry there is a question for the owner, not work to pick up, and an entry marked
   `Needs decision` blocks the code that depends on it rather than inviting a guess. **D1–D10
-  are all settled**, so that file is a record rather than a queue right now. Read it for the
-  current list rather than trusting this sentence — it said "all settled" for a day after two
-  entries had been added (P29). D7 to D10 were each added with this line changed in the same
-  commit, which is the only thing that keeps a sentence like this true.
+  are settled and D11 waits for the owner** (a block that was `null` before, from P72). Read the
+  file for the current list rather than trusting this sentence — it said "all settled" for a day
+  after two entries had been added (P29). D7 to D11 were each added with this line changed in the
+  same commit, which is the only thing that keeps a sentence like this true.
 - The §2 decision table in the owner's original specification is closed: do not reopen
   those choices without asking. The ADRs carry the same decisions with their reasoning.
 - Milestones run M0 → M6 in `docs/tasks/milestones.md`; v1 was done at M5, and M6 gained its

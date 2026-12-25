@@ -269,6 +269,18 @@ A layer that is there but malformed is a `ConfigValidationException`. The two ar
 types because the answer is different: the first has to be retried or fixed on the machine,
 the second has to be corrected in the text.
 
+**Nothing may stand beside a block or a list.** A `;` or a word after the closing bracket, as in
+`SL = { ... };`, is refused, with the file and the line where the block starts:
+
+```
+Configuration source /etc/myapp/prod.conf could not be parsed: prod.conf: 2: a { } block or
+[ ] list that starts here cannot be joined to the value next to it. Look for extra text beside
+its brackets, such as a ';' or a word, and remove it, or put it on a line of its own if it is
+another key. The values are not shown, because a block can contain an API key.
+```
+
+A comma or a comment there is fine. `0.6.0` and earlier dropped the extra text in silence.
+
 There is no "skip what is missing" mode. The reason: an operator expects every listed file to
 be read, and a file that was silently skipped is a worse outcome than a start that fails
 immediately.
@@ -1641,6 +1653,7 @@ Deliberate and permanent:
 | Edits change nothing, watching is on, and the configured path is a symbolic link | The link points into another directory, and you edit the file it points at. Only the link's own directory is watched | Replace the link instead of editing its target, or configure the real path. |
 | Edits stop being noticed after the configuration directory was replaced | On Windows, Java gets no identifier for a directory, so a replaced one is not noticed. On other systems this happens only up to `0.5.0` | Call `reload()` after replacing the directory, and restart the application to watch the new one. Better, replace the files inside the directory. |
 | A rejected reload logs nothing, running an example with `mvn -q … exec:java` or a `run-*.sh` script | `-q` makes Maven set the SLF4J level to `error` for its own process, and `exec:java` runs the example inside it. The launchers pass `-q` too | Add `-Dorg.slf4j.simpleLogger.log.io.github.maxtrezzi.modelrack4j.LlmRegistry=warn`, or drop `-q`. Your own application is not affected. |
+| `cannot be joined to the value next to it` | A `;`, a word or a `${VAR}` stands beside a `{ }` block or a `[ ]` list, often after its closing bracket | Remove it, or put it on a line of its own if it is another key. The line in the message is where the block starts. Up to `0.6.0` a `;` or a word there was ignored. |
 | `A mandatory substitution is unresolved` | `${VAR}` with the variable unset | Export it, or override the key in a higher layer. Do not switch to `${?VAR}`. |
 | `has no api-key, but provider '…' requires one` | `api-key` left out on `anthropic`, `gemini`, `glm` or `mistral`, or a `${?VAR}` whose variable is unset | Set `api-key`. Use `${VAR}` rather than `${?VAR}`, so that an unset variable is reported by name. |
 | `sets api-key, but provider '…' does not use one` | `api-key` on `ollama`, which takes no key | Remove the key from the block. If a lower layer sets it, clear it with `api-key = null`. |
