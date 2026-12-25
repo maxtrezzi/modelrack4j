@@ -155,6 +155,9 @@ Phase 0 gates everything else; nothing below M0 should start before its blockers
 | [P73](post-v1.md#p73--a-fixed-jjwt-impl-by-2027-01-31) | A fixed `jjwt-impl`, by 2027-01-31 | Blocked — on a release of `jjwt` upstream; target 0.7.0. The exception in `osv-scanner.toml` ends on that date either way |
 | [P74](post-v1.md#p74--a-guide-to-testing-an-application-without-a-provider) | A guide to testing an application without a provider | Not started — target 0.7.0 |
 | [P75](post-v1.md#p75--a-shorter-readme) | A shorter README | Not started — target 0.7.0, after P74 |
+| [P76](post-v1.md#p76--more-services-in-the-catalogue-and-more-of-them-tested) | More services in the catalogue, and more of them tested | Not started — target 0.7.0. Adds Cohere, Xinference and Qwen; tests OpenRouter, llama.cpp, LM Studio and LocalAI |
+| [P77](post-v1.md#p77--cohere-a-row-or-a-module) | Cohere: a row or a module | Blocked — on P76, whose calls say whether `provider = openai` is enough; target 0.7.0 |
+| [P78](post-v1.md#p78--xinference-a-row-or-a-module) | Xinference: a row or a module | Blocked — on P76, as P77; target 0.7.0. What was read points to a row and no module |
 | [D1](open-decisions.md#d1--glm-route-if-no-maintained-module-exists) | GLM route if no maintained module | **Closed** — never became live |
 | [D2](open-decisions.md#d2--repository-visibility) | Repository visibility | **Settled** — public, not released; ADR-0034 |
 | [D3](open-decisions.md#d3--token-window-memory-on-a-remote-estimator) | Token-window memory on a remote estimator | **Settled** — opt-in flag |

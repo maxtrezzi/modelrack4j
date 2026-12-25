@@ -8704,3 +8704,133 @@ twelve.
 #### Open for the owner
 
 How short. The parts to keep already add up to about 3,600 words.
+
+### P76 — More services in the catalogue, and more of them tested
+
+**Status:** Not started — target 0.7.0 · **Raised by:** the owner on 2026-12-25
+
+[The catalogue](../manual/providers.md) (P57) has fifteen rows: six **Module**, three **Tested** and six
+**Declared**. This item adds three services, Cohere, Xinference and Qwen, and tests four that are
+already there: OpenRouter, llama.cpp's server, LM Studio and LocalAI. All of them go through
+`provider = openai` and a `base-url`.
+
+**Groq is out for good**, by the owner's ruling of 2026-12-25: it is not tested here, and is not to be
+proposed again. This item does not touch the row it already has.
+
+#### Where to start
+
+Read on 2026-12-25. **These are not verified values.** The llama.cpp and LocalAI ones come from their
+READMEs, the others from the results of a web search, without opening the vendor's page. Each value is
+read again from the vendor's own page on the day its row is written, as P57 did.
+
+| Service | `base-url` to check | `api-key` | To know before the calls |
+|---|---|---|---|
+| Cohere | `https://api.cohere.ai/compatibility/v1` | required | a trial key has a monthly limit and is not for commercial use |
+| Xinference | `http://localhost:9997/v1` | leave it out | `model-name` is the UID of the model that was launched |
+| Qwen (Alibaba Cloud Model Studio) | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | required | the address and the key depend on the region, and some pages give one address per workspace |
+| OpenRouter | already in its row | required | the `:free` models have a limit per minute and one per day |
+| llama.cpp's `llama-server` | `http://localhost:9931/v1` | leave it out | `9931` is the default port; its Docker examples set `8080` |
+| LM Studio | `http://localhost:1234/v1` | leave it out | |
+| LocalAI | `http://localhost:8080/v1` | leave it out | the README gives the port, not the path |
+
+#### What the two calls send
+
+Measured on 2026-12-25 with `0.6.0` from Central and a local HTTP server that prints what it receives:
+
+- both calls are `POST <base-url>/chat/completions`;
+- without an `api-key` there is no `Authorization` header;
+- the chat call sends `model`, `messages`, `stream: false`, and `temperature` when the block sets it;
+- **the streaming call also sends `stream_options: { include_usage: true }`.** A server that refuses a
+  field it does not know can answer the first call and refuse the second. Cohere's page has to be read
+  for this one: the search did not settle it.
+
+#### What to do
+
+- Give llama.cpp, LM Studio and LocalAI a row each. vLLM keeps a **Declared** row of its own.
+- For each service, one chat call and one streaming call through a registry, by hand, with a small
+  model. The row becomes **Tested** with the date, and the page names the version of a local server and
+  the model used. A service whose calls were not made is **Declared**.
+- One block per row in `catalog.conf` and on the page, and its name in `CatalogTest`, which compares the
+  two. `LOCAL-SERVER` stays, for a server with no row.
+- If a call fails, write down the answer of the server: it is what P77 and P78 need.
+- Find the sentences that list the services: the README, the reference, the manual's index, the tutorial
+  and `local-models.conf`.
+
+Nothing here changes a published artifact, and none of the calls goes in CI.
+
+#### Open for the owner
+
+For which of Cohere, Qwen and OpenRouter there is a key, and which of the four local servers can run on
+the owner's machine.
+
+### P77 — Cohere: a row or a module
+
+**Status:** Blocked — on [P76](#p76--more-services-in-the-catalogue-and-more-of-them-tested), whose two
+calls say whether `provider = openai` is enough · target 0.7.0 · **Raised by:** the owner on 2026-12-25
+
+LangChain4j has a module, `langchain4j-community-cohere`, on the beta line. Cohere also documents an
+address that speaks the OpenAI protocol. ADR-0062 refused a module for LocalAI because
+`provider = openai` was the same client on the stable line. Here the client is a different one, so the
+question is open.
+
+#### What was read
+
+From the sources and the POM of `1.25.0-beta35`:
+
+- **It is light**: `langchain4j-core` and `langchain4j-http-client-jdk`. In a project with only this
+  dependency and the two BOMs, `dependencyConvergence` passes.
+- **The chat and streaming builders take what a factory here sets**: `apiKey`, `baseUrl`, `modelName`,
+  `temperature`, `timeout`, `logRequests`, `logResponses` and `listeners`.
+- **There is a token estimator, and it calls the service**, so it would be `REMOTE` and opt-in
+  (ADR-0027). There is no moderation model.
+- **The two default addresses differ**: `https://api.cohere.com/v2/` for chat and streaming,
+  `https://api.cohere.com/v1` for the estimator. A block has one `base-url`, and ADR-0062 point 5 sends it
+  to every builder, so with a `base-url` that ends in `/v2` the estimator would call `/v2/tokenize`.
+
+#### What a module would add
+
+With the keys the schema has today, two things. `token-window` memory would work, with a billed call to
+count. And `moderation { enabled = true }` would be refused when the file loads, where the `openai` route
+accepts it and fails at the first call. Cohere's own settings, such as the safety mode, have no key here
+(ADR-0030).
+
+#### How to close it
+
+- **If both calls of P76 answer**, the row is enough, and the owner decides whether the two things above
+  are worth one more artifact, which can never be withdrawn.
+- **If one of them fails for a reason that Cohere's own client avoids**, the module has its reason.
+- A module needs an ADR for the address of the estimator, and the same work as Mistral's (P56).
+
+### P78 — Xinference: a row or a module
+
+**Status:** Blocked — on [P76](#p76--more-services-in-the-catalogue-and-more-of-them-tested), whose two
+calls say whether `provider = openai` is enough · target 0.7.0 · **Raised by:** the owner on 2026-12-25
+
+Xinference serves models on the user's own machine. LangChain4j has a module for it,
+`langchain4j-community-xinference`, on the beta line. **What was read points to a row and no module.**
+
+#### What was read
+
+From the sources and the POM of `1.25.0-beta35`:
+
+- **It speaks the protocol `provider = openai` already speaks.** `XinferenceApi` posts to
+  `v1/chat/completions`. This is close to the case of LocalAI in ADR-0062, which refused the module.
+- **It does not pass this build's rules as it is.** In a project with only this dependency and the two
+  BOMs, `dependencyConvergence` fails twice: `okhttp` `3.14.9` against `4.12.1`, and `jackson-databind`
+  `2.19.0` against `2.23.0`. Exclusions would be needed, as for GLM.
+- **It brings Retrofit, OkHttp, Okio and the Kotlin standard library** to an application that has none of
+  them. They have not been checked against the OSV database.
+- There is no moderation model and no token estimator.
+- Its `baseUrl` is written without `/v1`, because the client adds it. Through `openai` it is written with
+  it.
+
+#### What a module would add
+
+With the keys the schema has today, one thing: `moderation { enabled = true }` would be refused when the
+file loads, and not at the first call.
+
+#### How to close it
+
+- **If both calls of P76 answer**, close this item with the row and no module.
+- **If one of them fails for a reason that Xinference's own client avoids**, run `build/osv-scan.sh` with
+  the module first, and take the result to the owner.
