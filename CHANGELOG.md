@@ -45,6 +45,9 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   code without calling a paid service. It has a fake provider to copy, a check for the configuration
   file you ship, a reload in a test, and a model that fails. The code comes from tests that run in
   this project's build.
+- **The [catalogue](docs/manual/providers.md) says how to reach llama.cpp's server, LocalAI and
+  Xinference**, each tested with a chat call and a streaming call. Xinference is new there, and it asks
+  for a key by default.
 - **The README is shorter.** The sections that repeated the reference now have an example and a link to
   it.
 

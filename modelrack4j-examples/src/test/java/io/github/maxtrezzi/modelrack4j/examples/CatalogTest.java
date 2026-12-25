@@ -62,8 +62,8 @@ class CatalogTest {
         Map<String, LlmConfig> catalog = load("catalog.conf", Files.readString(CATALOG));
 
         assertThat(catalog).containsOnlyKeys("OPENAI", "ANTHROPIC", "GEMINI", "GLM", "MISTRAL",
-                "OLLAMA", "OLLAMA-OPENAI", "LOCAL-SERVER", "KIMI", "KIMI-ANTHROPIC", "DEEPSEEK",
-                "GROQ", "OPENROUTER", "TOGETHER", "XAI");
+                "OLLAMA", "OLLAMA-OPENAI", "LLAMA-CPP", "LOCALAI", "XINFERENCE", "LOCAL-SERVER",
+                "KIMI", "KIMI-ANTHROPIC", "DEEPSEEK", "GROQ", "OPENROUTER", "TOGETHER", "XAI");
     }
 
     @Test

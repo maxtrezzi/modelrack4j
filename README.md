@@ -26,8 +26,8 @@ String answer = registry.get("SL").chatModel().chat("Why is the sky blue?");
 
 **Hosted and local models, side by side.** The providers are OpenAI, Anthropic, Gemini, GLM,
 Mistral and **Ollama**, which runs models on your own machine with no key and no cost. Any
-other server that speaks the **OpenAI protocol** — LocalAI, llama.cpp's server, vLLM, LM
-Studio — is reached through `provider = openai` and a `base-url`, with no key unless the server
+other server that speaks the **OpenAI protocol** — llama.cpp's server, LocalAI, Xinference, vLLM,
+LM Studio — is reached through `provider = openai` and a `base-url`, with no key unless the server
 asks for one. See [Providers](#providers).
 
 That is the whole idea. A block can also carry [values of your own](#values-of-your-own), and
@@ -605,8 +605,8 @@ llm {
 }
 ```
 
-Use `ollama` for Ollama, and `openai` for any other server that speaks the OpenAI protocol: LocalAI,
-llama.cpp's server, vLLM, LM Studio. See
+Use `ollama` for Ollama, and `openai` for any other server that speaks the OpenAI protocol:
+llama.cpp's server, LocalAI, Xinference, vLLM, LM Studio. See
 [Local models](docs/manual/part-2-reference.md#local-models-and-openai-compatible-servers-base-url).
 
 ### Two things to know

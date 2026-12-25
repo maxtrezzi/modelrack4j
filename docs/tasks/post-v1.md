@@ -8724,9 +8724,9 @@ sources differ. It was checked by changing one Java line and one HOCON line of t
 - **The class under test takes `Function<String, LlmBundle<Void>>`**, given as `registry::get`, because
   the registry is final. A bundle in the constructor would be the caching trap of ADR-0009.
 
-**On the module, the guide says no.** The fake is one class with 11 methods of the provider interface, 5 of which say only what it does
-not have, and those are the ones an application changes to match its own file. A published fake would need an
-option for each. The question stays with the owner.
+**On the module, the guide says no.** The fake is one class with 11 methods of the provider interface.
+Five of them say only what it does not have, and those are the ones an application changes to match its
+own file. A published fake would need an option for each. The question stays with the owner.
 
 ### P75 — A shorter README
 
@@ -8765,7 +8765,7 @@ How short. The parts to keep already add up to about 3,600 words.
 
 #### What was done
 
-From 7,543 words to 4,735 by `wc -w` in a UTF-8 locale; the same command in the `C` locale gave 7,412
+From 7,543 words to 4,737 by `wc -w` in a UTF-8 locale; the same command in the `C` locale gave 7,412
 for the old file. The owner's one instruction, on 2026-12-25, was that the README stays the most
 attractive page.
 
@@ -8773,7 +8773,7 @@ attractive page.
 |---|---|---|
 | *Configuration reference*, now *Configuration* | 1,661 | 684 |
 | *Hot reload* | 1,047 | 260 |
-| *Providers*, *Memory* and *Listeners on the models* | 1,242 | 353, with *Memory* moved under *Configuration* |
+| *Providers*, *Memory* and *Listeners on the models* | 1,242 | 354, with *Memory* moved under *Configuration* |
 | *Quick start* | 1,319 | 1,101 |
 
 - **The opening, *Why*, *Should you use this?*, the examples table and the caching warning are as they
@@ -8795,7 +8795,9 @@ link.
 
 ### P76 — More services in the catalogue, and more of them tested
 
-**Status:** Not started — target 0.7.0 · **Raised by:** the owner on 2026-12-25
+**Status:** In progress — llama.cpp, LocalAI and Xinference done on 2026-12-25; Cohere, Qwen and
+OpenRouter wait for a key, LM Studio for the owner's machine · target 0.7.0 · **Branch:**
+`claude/wonderful-cray-vll0ef`, shared with P72, P74 and P75 · **Raised by:** the owner on 2026-12-25
 
 [The catalogue](../manual/providers.md) (P57) has fifteen rows: six **Module**, three **Tested** and six
 **Declared**. This item adds three services, Cohere, Xinference and Qwen, and tests four that are
@@ -8848,8 +8850,27 @@ Nothing here changes a published artifact, and none of the calls goes in CI.
 
 #### Open for the owner
 
-For which of Cohere, Qwen and OpenRouter there is a key, and which of the four local servers can run on
-the owner's machine.
+For which of Cohere, Qwen and OpenRouter there is a key, and whether LM Studio can run on the owner's
+machine. It is a desktop application, and the site it is installed from cannot be reached from the cloud
+session that did the rest.
+
+#### What was found
+
+Three servers ran in a cloud container on 2026-12-25, with SmolLM2 360M Instruct from Docker Hub
+(`ai/smollm2`), and a registry made the calls through `provider = openai`:
+
+| Server | Chat and streaming | Moderation, first call |
+|---|---|---|
+| llama.cpp build 13636, from conda-forge | both answered, with no key | `ModelNotFoundException`, 404 |
+| LocalAI 5.3.1, its Docker image and its `cpu-llama-cpp` backend | both answered, with no key | `ModelNotFoundException`, 404 |
+| Xinference 5.1.0, from PyPI, with its llama.cpp engine | both refused without a key, and both answered with one | `InvalidRequestException`, *Method Not Allowed* |
+
+- **The table above was wrong about Xinference's key.** Authentication is on by default, and
+  `XINFERENCE_AUTH_ADVANCED=false` turns it off; both calls answered that way too.
+- **All three accept `stream_options`** in the streaming call.
+- **llama.cpp does not check `model-name`** with one model loaded: a name that does not exist answered.
+
+The page now has eighteen rows: six **Module**, six **Tested** and six **Declared**.
 
 ### P77 — Cohere: a row or a module
 
@@ -8891,8 +8912,11 @@ accepts it and fails at the first call. Cohere's own settings, such as the safet
 
 ### P78 — Xinference: a row or a module
 
-**Status:** Blocked — on [P76](#p76--more-services-in-the-catalogue-and-more-of-them-tested), whose two
-calls say whether `provider = openai` is enough · target 0.7.0 · **Raised by:** the owner on 2026-12-25
+**Status:** Done — a row and no module, 2026-12-25 · target 0.7.0 · **Raised by:** the owner on
+2026-12-25
+
+**Both calls of [P76](#p76--more-services-in-the-catalogue-and-more-of-them-tested) answered through
+`provider = openai`**, so this closes with the row, as *How to close it* says.
 
 Xinference serves models on the user's own machine. LangChain4j has a module for it,
 `langchain4j-community-xinference`, on the beta line. **What was read points to a row and no module.**

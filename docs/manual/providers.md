@@ -36,7 +36,10 @@ yours against the vendor's list.
 | Mistral | `mistral` | leave it out | required | Module | 2026-12-20 | no token counting |
 | Ollama | `ollama` | `http://localhost:11434` | not allowed | Module | 2026-12-20 | no moderation, no token counting |
 | Ollama, through its OpenAI endpoint | `openai` | `http://localhost:11434/v1` | leave it out | Tested | 2026-10-26 | [both limits below](#limits-of-a-row-that-is-not-a-module); prefer `provider = ollama` |
-| LocalAI, llama.cpp's server, vLLM, LM Studio | `openai` | the server's OpenAI-compatible address | only if the server checks one | Declared | — | [both limits below](#limits-of-a-row-that-is-not-a-module) |
+| llama.cpp's `llama-server` | `openai` | `http://localhost:9931/v1` | only if you start it with `--api-key` | Tested | 2026-12-25 | [both limits below](#limits-of-a-row-that-is-not-a-module); [the local servers](#the-local-servers) |
+| LocalAI | `openai` | `http://localhost:8080/v1` | only if the server asks for one | Tested | 2026-12-25 | [both limits below](#limits-of-a-row-that-is-not-a-module); [the local servers](#the-local-servers) |
+| Xinference | `openai` | `http://localhost:9997/v1` | required, unless you turn authentication off on the server | Tested | 2026-12-25 | [both limits below](#limits-of-a-row-that-is-not-a-module); [the local servers](#the-local-servers) |
+| vLLM, LM Studio | `openai` | the server's OpenAI-compatible address | only if the server checks one | Declared | — | [both limits below](#limits-of-a-row-that-is-not-a-module) |
 | Kimi (Moonshot AI) | `openai` | `https://api.moonshot.ai/v1` | required | Tested | 2026-10-28 | [both limits below](#limits-of-a-row-that-is-not-a-module) |
 | Kimi (Moonshot AI), Anthropic protocol | `anthropic` | `https://api.moonshot.ai/anthropic/v1` | required | Tested | 2026-10-28 | see [Kimi through `anthropic`](#kimi-through-anthropic) |
 | DeepSeek | `openai` | `https://api.deepseek.com` | required | Declared | 2026-10-26 | [both limits below](#limits-of-a-row-that-is-not-a-module) |
@@ -47,9 +50,11 @@ yours against the vendor's list.
 
 The Ollama row through `openai` was tested against Ollama 0.17.5 with the `tinyllama` model,
 and both Kimi rows with `kimi-k3.1-pro`.
-The LocalAI row has no date: those servers run on your machine, so there is no single address
-to read, and their documentation was not read again for this page. Give the address your
-server prints when it starts, which usually ends in `/v1`.
+The vLLM and LM Studio row has no date, because their documentation was not read again for this
+page.
+
+**An address on `localhost` is the server's default.** If you start it with another port, or on another
+machine, give the address it prints when it starts, and add `/v1`.
 
 ## Limits of a row that is not a module
 
@@ -60,8 +65,9 @@ service's. Two of them matter:
   because the provider cannot know what the server behind a `base-url` supports. So a block
   with `moderation { enabled = true }` loads, and its first moderation call fails if the
   service has no `/moderations` endpoint. Ollama has none: the call fails with
-  `ModelNotFoundException` and HTTP 404. Leave moderation off unless the vendor documents the
-  endpoint.
+  `ModelNotFoundException` and HTTP 404. It also failed on llama.cpp, LocalAI and
+  Xinference, as they were set up for this page. Leave moderation off unless the vendor documents
+  the endpoint.
 - **`token-window` memory.** The `openai` provider counts tokens with OpenAI's own tokenizer,
   which knows only OpenAI model names. A block with a `model-name` the tokenizer does not know
   and `memory.type = token-window` is refused when it loads, with a message that says so. Use
@@ -70,6 +76,22 @@ service's. Two of them matter:
 Through `anthropic` there is no moderation at all. Token counting there is a billed call, and
 with a `base-url` it goes to the service, which then has to answer Anthropic's counting
 endpoint as well; leave `token-window` off unless the vendor documents that endpoint.
+
+### The local servers
+
+The calls were made with SmolLM2 360M Instruct, a small model in the GGUF format, on llama.cpp build
+13636 from conda-forge, LocalAI 5.3.1 and Xinference 5.1.0. What to write in `model-name` is different
+for each:
+
+- **llama.cpp** has the model you started it with, and answered whatever the name was. This library
+  still requires `model-name`, so write a name that helps you.
+- **LocalAI** wants the name of a model that you installed. `GET /v1/models` lists them.
+- **Xinference** wants the UID that you gave to the model when you launched it, or that the server gave.
+
+**Xinference asks for a key.** Authentication is on by default in 5.1.0, and without an `api-key` both
+calls failed with `AuthenticationException`. Create a key on the server, or start it with
+`XINFERENCE_AUTH_ADVANCED=false` where nobody else can reach it, and leave `api-key` out. Both ways
+answered. An example in Xinference's own guide says that the key is not used, and that was not so.
 
 ### Kimi through `anthropic`
 
@@ -119,7 +141,15 @@ llm {
 ```hocon
 llm {
   OLLAMA-OPENAI { provider = openai, base-url = "http://localhost:11434/v1", model-name = "llama3.2" }
-  LOCAL-SERVER  { provider = openai, base-url = "http://localhost:8080/v1",  model-name = "your-model" }
+  LLAMA-CPP     { provider = openai, base-url = "http://localhost:9931/v1",  model-name = "your-model" }
+  LOCALAI       { provider = openai, base-url = "http://localhost:8080/v1",  model-name = "your-model" }
+  XINFERENCE {
+    provider   = openai
+    base-url   = "http://localhost:9997/v1"
+    api-key    = ${XINFERENCE_API_KEY}   # not needed if you turn authentication off on the server
+    model-name = "your-model-uid"
+  }
+  LOCAL-SERVER  { provider = openai, base-url = "http://localhost:8000/v1",  model-name = "your-model" }
 }
 ```
 
@@ -170,9 +200,9 @@ llm {
 }
 ```
 
-The `LOCAL-SERVER` address is an example: use the one your server prints. Each key is read
-with `${VAR}`, so a missing variable fails when the file loads and names the variable. The
-variable names are this page's choice, not the vendors'.
+`LOCAL-SERVER` is for a server with no row of its own. Its address is an example: use the one your
+server prints. Each key is read with `${VAR}`, so a missing variable fails when the file loads and
+names the variable. The variable names are this page's choice, not the vendors'.
 
 ## Where the values come from
 
@@ -184,6 +214,13 @@ Read from each vendor's documentation on 2026-10-26:
 [OpenRouter](https://openrouter.ai/docs/quickstart),
 [Together AI](https://docs.together.ai/docs/openai-api-compatibility),
 [xAI](https://docs.x.ai/docs/overview).
+
+Read on 2026-12-25: the guides of
+[llama.cpp's server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) and of
+[Xinference](https://github.com/xorbitsai/inference/blob/main/doc/source/getting_started/using_xinference.rst),
+with its page on
+[authentication](https://github.com/xorbitsai/inference/blob/main/doc/source/user_guide/auth_system.rst).
+LocalAI's address is the one the server printed when it started.
 
 To add a service, read the same three things from its own documentation — the address, a
 model name, which protocol it speaks — add a row with the date, a block in `catalog.conf` and

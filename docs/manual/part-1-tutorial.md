@@ -90,7 +90,7 @@ these instead:
 ```
 
 ```hocon
-    # any server that speaks the OpenAI protocol: Ollama, LocalAI, llama.cpp, vLLM, LM Studio
+    # any server that speaks the OpenAI protocol: Ollama, llama.cpp, LocalAI, vLLM, LM Studio
     provider    = openai
     base-url    = "http://localhost:11434/v1"
     model-name  = "llama3.2"

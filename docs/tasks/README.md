@@ -59,9 +59,9 @@ other three, and P15 because most of what it corrects was written by P14. Name s
 after the work rather than after any one item, and say so in the entries, so that a branch
 matching no identifier reads as a decision rather than as drift.
 
-**The owner can also put small items together.** P72, P74 and P75 share a branch and a pull request
-because the owner asked for it on 2026-12-25: with one pull request for each small item, each one waits
-for the checks of the one before. Each item keeps its own entry and its own commits.
+**The owner can also put small items together.** P72, P74, P75, P78 and a part of P76 share a branch and
+a pull request because the owner asked for it on 2026-12-25: with one pull request for each small item,
+each one waits for the checks of the one before. Each item keeps its own entry.
 
 ## Status board
 
@@ -158,10 +158,10 @@ Phase 0 gates everything else; nothing below M0 should start before its blockers
 | [P72](post-v1.md#p72--typesafe-config-1410) | Typesafe Config `1.4.10` | **Done** — target 0.7.0; its refusal printed the block, key included, so the library now writes its own message; ADR-0074 |
 | [P73](post-v1.md#p73--a-fixed-jjwt-impl-by-2027-01-31) | A fixed `jjwt-impl`, by 2027-01-31 | Blocked — on a release of `jjwt` upstream; target 0.7.0. The exception in `osv-scanner.toml` ends on that date either way |
 | [P74](post-v1.md#p74--a-guide-to-testing-an-application-without-a-provider) | A guide to testing an application without a provider | **Done** — target 0.7.0; the page's code is compiled and run in the build |
-| [P75](post-v1.md#p75--a-shorter-readme) | A shorter README | **Done** — target 0.7.0; 7,543 words to 4,735 |
-| [P76](post-v1.md#p76--more-services-in-the-catalogue-and-more-of-them-tested) | More services in the catalogue, and more of them tested | Not started — target 0.7.0. Adds Cohere, Xinference and Qwen; tests OpenRouter, llama.cpp, LM Studio and LocalAI |
+| [P75](post-v1.md#p75--a-shorter-readme) | A shorter README | **Done** — target 0.7.0; 7,543 words to 4,737 |
+| [P76](post-v1.md#p76--more-services-in-the-catalogue-and-more-of-them-tested) | More services in the catalogue, and more of them tested | In progress — target 0.7.0. llama.cpp, LocalAI and Xinference are done; Cohere, Qwen and OpenRouter wait for a key, LM Studio for the owner's machine |
 | [P77](post-v1.md#p77--cohere-a-row-or-a-module) | Cohere: a row or a module | Blocked — on P76, whose calls say whether `provider = openai` is enough; target 0.7.0 |
-| [P78](post-v1.md#p78--xinference-a-row-or-a-module) | Xinference: a row or a module | Blocked — on P76, as P77; target 0.7.0. What was read points to a row and no module |
+| [P78](post-v1.md#p78--xinference-a-row-or-a-module) | Xinference: a row or a module | **Done** — target 0.7.0; a row and no module |
 | [D1](open-decisions.md#d1--glm-route-if-no-maintained-module-exists) | GLM route if no maintained module | **Closed** — never became live |
 | [D2](open-decisions.md#d2--repository-visibility) | Repository visibility | **Settled** — public, not released; ADR-0034 |
 | [D3](open-decisions.md#d3--token-window-memory-on-a-remote-estimator) | Token-window memory on a remote estimator | **Settled** — opt-in flag |

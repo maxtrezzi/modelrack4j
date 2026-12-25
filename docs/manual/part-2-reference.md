@@ -1347,7 +1347,7 @@ key:
 | Your server | `provider` | `base-url` | `api-key` |
 |---|---|---|---|
 | Ollama | `ollama` | `http://localhost:11434` | not allowed |
-| Anything that speaks the OpenAI protocol — LocalAI, llama.cpp's server, vLLM, LM Studio, and Ollama too | `openai` | its OpenAI-compatible address, for Ollama `http://localhost:11434/v1` | leave it out, unless the server checks one |
+| Anything that speaks the OpenAI protocol — llama.cpp's server, LocalAI, Xinference, vLLM, LM Studio, and Ollama too | `openai` | its OpenAI-compatible address, for Ollama `http://localhost:11434/v1` | leave it out, unless the server checks one |
 
 ```hocon
 llm {
