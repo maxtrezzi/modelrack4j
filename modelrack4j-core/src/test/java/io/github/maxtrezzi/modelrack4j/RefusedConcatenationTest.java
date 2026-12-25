@@ -174,19 +174,6 @@ class RefusedConcatenationTest {
     }
 
     @Test
-    @DisplayName("a layer whose root is a list keeps the parser's own message")
-    void aListAtTheRootIsReportedAsSuch() throws IOException {
-        // The same exception type, for another problem: nothing is joined here, and the
-        // message names two types and no value.
-        write("[ { api-key = \"" + SECRET + "\" } ]");
-
-        ConfigValidationException refused = refusalOfBuild();
-
-        assertThat(refused).hasMessageEndingWith("has type LIST rather than object at file root");
-        assertPrintsNoSecret(refused);
-    }
-
-    @Test
     @DisplayName("a block copied from a key that was null first still gets the library's defaults")
     void aCopiedBlockWithNullInItsHistoryGetsTheDefaults() throws IOException {
         // Until Typesafe Config 1.4.10 the copy also carried "take nothing from below", so the

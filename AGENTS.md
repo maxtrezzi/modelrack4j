@@ -654,7 +654,10 @@ lets a reload remove the *last* configuration, which ADR-0014 always promised an
 refusal made impossible. `llm.<name> = null` and `llm = null` are refused in their own words —
 tell an explicit null from a genuinely absent root with `root().containsKey`, not `hasPath`,
 which answers false for both. **Do not turn either refusal into a skip**: that converts a
-refusal into a silent removal, which is the decision ADR-0058 declined.
+refusal into a silent removal, which is the decision ADR-0058 declined. A `null` *followed by a whole
+block* is different, and accepted: the block starts again from nothing (ADR-0076). The parser marks it so
+that it takes nothing from below, defaults included, which is why `SnapshotLoader.withDefaults` copies the
+keys into a new object first. `block.withFallback(defaults)` looks equal and is not.
 
 **Registry keys are config names, never provider names (ADR-0006).** Two named blocks may share
 a provider and differ only in parameters. Change detection is per-name diff by *record
@@ -670,10 +673,13 @@ that never reloads, which is why one test asserts both halves at once. The same 
 already guards `ConfigSource.id()`, which the library itself prints, and `FixedConfigSource`,
 whose generated `toString()` printed the whole text of the layer until P69. **A new record that
 holds a layer's text or a resolved value needs its own `toString()`.** The parser is the other
-source: `ConfigException.WrongType` prints both values it could not join, which is a whole block with
-its key for `SL = { ... };`. `ConfigLoader.withoutValues` replaces that message, and the exception is
-**not** kept as the cause, because a logger prints every cause (ADR-0074). Do not add the cause back,
-and on a bump of Typesafe Config read which exceptions carry a value.
+source: its messages quote the text they could not read, and nothing can say which part of that text is
+a key. **`ParserRefusal` replaces every one of them (ADR-0074, ADR-0075)**: fixed words of the message
+select a sentence of this library, and nothing of the message is passed on. The exception is **not** kept
+as the cause, because a logger prints every cause. Do not add the cause back, and do not pass a message on
+because it looks harmless. The one that is passed on is `UnresolvedSubstitution`, for the name inside
+`${ }`. After a bump of Typesafe Config, a failure in `ParserRefusalTest` means that a message was
+reworded: change the marker, not the test.
 
 **Holder API is primary (ADR-0009); reload listeners unsubscribe via `ListenerRegistration`
 (ADR-0072).** `registry.get(name)` always returns the current bundle; listeners are optional
@@ -855,8 +861,8 @@ in-flight requests may still hold them.
   `if (!awaitTermination(...)) shutdownNow();`, and the check belongs after the `try`.
 - **`docs/tasks/open-decisions.md` needs the owner.** Ask; do not decide unilaterally. A new
   entry there is a question for the owner, not work to pick up, and an entry marked
-  `Needs decision` blocks the code that depends on it rather than inviting a guess. **D1–D10
-  are settled and D11 waits for the owner** (a block that was `null` before, from P72). Read the
+  `Needs decision` blocks the code that depends on it rather than inviting a guess. **D1–D11
+  are all settled.** Read the
   file for the current list rather than trusting this sentence — it said "all settled" for a day
   after two entries had been added (P29). D7 to D11 were each added with this line changed in the
   same commit, which is the only thing that keeps a sentence like this true.

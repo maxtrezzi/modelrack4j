@@ -263,6 +263,18 @@ reported as a misspelling. What it does **not** do is remove a whole configurati
 `llm.SL = null` is refused, and says so — see
 [Missing and malformed files](#missing-and-malformed-files).
 
+To write a configuration **again from nothing**, put the `null` before a whole block. No key of the
+lower layers is left, so the block has to be complete:
+
+```hocon
+llm.SL = null
+llm.SL { provider = openai, api-key = ${OPENAI_API_KEY}, model-name = "gpt-6.1-terra" }
+```
+
+This is useful to change the provider of a block, when a `base-url` or a `temperature` from the layer
+below would not fit the new one. The defaults of the table above still apply. `0.6.0` and earlier
+refused it, with a message about a missing `timeout`.
+
 ### Missing and malformed files
 
 A layer that does not exist, or cannot be read, is a `ConfigAccessException` naming the path.
@@ -270,17 +282,22 @@ A layer that is there but malformed is a `ConfigValidationException`. The two ar
 types because the answer is different: the first has to be retried or fixed on the machine,
 the second has to be corrected in the text.
 
+**A mistake in the syntax is reported with the file, the line and the kind of mistake, and without the
+text.** Here line 3 has no `=`:
+
+```
+Configuration source /etc/myapp/prod.conf could not be parsed: /etc/myapp/prod.conf: 3: a key
+has no '=' or ':' after it, on this line or just above it. A value that continues on a second
+line gives the same error. The text is not shown, because it can contain an API key.
+```
+
+The line is where the reading stopped, so the mistake is there or a little above. The exception has no
+cause. The same is true for a rejected reload and its log line.
+
 **Nothing may stand beside a block or a list.** A `;` or a word after the closing bracket, as in
-`SL = { ... };`, is refused, with the file and the line where the block starts:
-
-```
-Configuration source /etc/myapp/prod.conf could not be parsed: prod.conf: 2: a { } block or
-[ ] list that starts here cannot be joined to the value next to it. Look for extra text beside
-its brackets, such as a ';' or a word, and remove it, or put it on a line of its own if it is
-another key. The values are not shown, because a block can contain an API key.
-```
-
-A comma or a comment there is fine. `0.6.0` and earlier dropped the extra text in silence.
+`SL = { ... };`, is refused. The message says "a { } block or [ ] list that starts here cannot be
+joined to the value next to it", and there the line is the one where the block starts. A comma or a
+comment after the bracket is fine. `0.6.0` and earlier dropped the extra text in silence.
 
 There is no "skip what is missing" mode. The reason: an operator expects every listed file to
 be read, and a file that was silently skipped is a worse outcome than a start that fails
@@ -1663,6 +1680,7 @@ Deliberate and permanent:
 | Edits stop being noticed after the configuration directory was replaced | On Windows, Java gets no identifier for a directory, so a replaced one is not noticed. On other systems this happens only up to `0.5.0` | Call `reload()` after replacing the directory, and restart the application to watch the new one. Better, replace the files inside the directory. |
 | A rejected reload logs nothing, running an example with `mvn -q … exec:java` or a `run-*.sh` script | `-q` makes Maven set the SLF4J level to `error` for its own process, and `exec:java` runs the example inside it. The launchers pass `-q` too | Add `-Dorg.slf4j.simpleLogger.log.io.github.maxtrezzi.modelrack4j.LlmRegistry=warn`, or drop `-q`. Your own application is not affected. |
 | `cannot be joined to the value next to it` | A `;`, a word or a `${VAR}` stands beside a `{ }` block or a `[ ]` list, often after its closing bracket | Remove it, or put it on a line of its own if it is another key. The line in the message is where the block starts. Up to `0.6.0` a `;` or a word there was ignored. |
+| `could not be parsed`, and a line number | A mistake in the syntax of the file: a missing `=`, a bracket or a quote that is not closed, a special character outside double quotes | The message says which of them it is. Look at that line and just above it. The text itself is not shown, because it can contain an API key. |
 | `A mandatory substitution is unresolved` | `${VAR}` with the variable unset | Export it, or override the key in a higher layer. Do not switch to `${?VAR}`. |
 | `has no api-key, but provider '…' requires one` | `api-key` left out on `anthropic`, `gemini`, `glm` or `mistral`, or a `${?VAR}` whose variable is unset | Set `api-key`. Use `${VAR}` rather than `${?VAR}`, so that an unset variable is reported by name. |
 | `sets api-key, but provider '…' does not use one` | `api-key` on `ollama`, which takes no key | Remove the key from the block. If a lower layer sets it, clear it with `api-key = null`. |
@@ -1684,7 +1702,7 @@ Deliberate and permanent:
 | `Configuration sources must have distinct ids` | Two layers with the same id — often one file listed twice | Remove the repeat. File ids are the absolute path, so two spellings of one file count as one. |
 | `` llm.SL has a key this library does not know `` | A misspelling — `temperatur` for `temperature` — or a value your own application reads, written directly in the block | Fix the spelling, or move the value into that block's `custom-properties`, which is never checked. The message names every offending key with its layer and line. |
 | `` does not apply to memory.type `` | A memory key belonging to the other variant — `allow-remote-token-counting` or `max-tokens` on a `message-window` block, `max-messages` on a `token-window` one | Remove the key, or change `memory.type`. The library knows the key; only this block's type makes it wrong, which is why it is not reported as a key it does not know. |
-| `` llm.SL is set to null `` , `` llm is set to null `` | An attempt to remove a configuration from a higher layer | `= null` clears a *value* inside a block, not the block. Remove the configuration from the layer that defines it. |
+| `` llm.SL is set to null `` , `` llm is set to null `` | An attempt to remove a configuration from a higher layer | `= null` clears a *value* inside a block, not the block. Remove the configuration from the layer that defines it. To replace it instead, write a whole block after the `null`. |
 | `` llm.SL.moderation must be a block ``, `` llm.SL.memory must be a block `` | `moderation` or `memory` set to a single value, such as `moderation = true` | Write a block instead: `moderation { enabled = true }`. |
 | `` llm.SL.custom-properties must be a block of values `` | `custom-properties` set to a number, a string or a list | It has to be a block: `custom-properties { … }`. |
 | `` the custom-properties handler rejected this configuration `` | Your own `CustomPropertiesHandler` threw | The message continues with yours, and the cause is the exception you threw. The previous configuration is still live. |

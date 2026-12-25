@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -181,6 +182,52 @@ class LayeredResolutionTest {
         assertThat(registry.get("SL").config().description()).isEmpty();
         assertThat(registryOver(low).get("SL").config().description())
                 .contains("inherited from the defaults layer");
+    }
+
+    @Test
+    @DisplayName("null and then a whole block starts the configuration again from nothing")
+    void nullThenABlockStartsAgain() throws IOException {
+        // The parser drops everything below the null, which is what the reader asked for. It
+        // used to drop the library's defaults too, and the block was refused for a missing
+        // timeout, which is not a required key (ADR-0076).
+        Path base = write("base.conf", """
+                llm { SL { provider = fake-local, api-key = "k", model-name = "old"
+                           temperature = 0.1, timeout = 5s } }
+                """);
+        Path nulled = write("nulled.conf", "llm.SL = null\n");
+        Path again = write("again.conf", """
+                llm { SL { provider = fake-local, api-key = "k", model-name = "new" } }
+                """);
+        Path both = write("both.conf", """
+                llm.SL = null
+                llm.SL { provider = fake-local, api-key = "k", model-name = "new" }
+                """);
+
+        for (LlmRegistry<Void> registry : List.of(
+                registryOver(base, nulled, again), registryOver(base, both))) {
+            LlmConfig config = registry.get("SL").config();
+            assertThat(config.modelName()).isEqualTo("new");
+            assertThat(config.temperature()).as("set only below the null").isEmpty();
+            assertThat(config.timeout()).as("the default, not the 5s below the null")
+                    .isEqualTo(Duration.ofSeconds(60));
+        }
+    }
+
+    @Test
+    @DisplayName("a block after a null still needs its required keys, and the message says where")
+    void nullThenAPartOfABlockIsRefused() throws IOException {
+        Path base = write("base.conf", """
+                llm { SL { provider = fake-local, api-key = "k", model-name = "m" } }
+                """);
+        Path higher = write("higher.conf", """
+                llm.SL = null
+                llm.SL { provider = fake-local, api-key = "k" }
+                """);
+
+        assertThatThrownBy(() -> registryOver(base, higher))
+                .isInstanceOf(ConfigValidationException.class)
+                .hasMessageContaining("higher.conf: 2")
+                .hasMessageContaining("No configuration setting found for key 'model-name'");
     }
 
     @Test

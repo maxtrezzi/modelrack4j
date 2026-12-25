@@ -26,11 +26,15 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   **Migration:** remove the text after the bracket, or put it on a line of its own if it is another
   key. A comment or a comma after the bracket is still fine. `SL { ... };`, without the `=`, was
   already refused.
-- **The refusal above is in this library's own words, and prints no value**
-  ([ADR-0074](docs/adr/0074-report-a-refused-join-without-its-values.md)). It is a
-  `ConfigValidationException` that names the file and the line where the block starts. Typesafe
-  Config's own message contains the whole block, `api-key` included, so it is not repeated, and the
-  exception has no cause.
+- **A file that cannot be parsed is reported in this library's own words, without the text**
+  ([ADR-0074](docs/adr/0074-report-a-refused-join-without-its-values.md),
+  [ADR-0075](docs/adr/0075-say-what-the-parser-refused-in-our-own-words.md)). The message names the
+  file, the line and the kind of mistake, for example "a key has no '=' or ':' after it". Typesafe
+  Config's own messages repeat the text they could not read, which can be an API key.
+
+  **Migration:** the type is still `ConfigValidationException`, but the message is different, and
+  `getCause()` is now `null` where it was Typesafe Config's exception. A `${VAR}` that is not set is
+  reported as before, with its name and its cause.
 - **Two smaller changes that come with `1.4.10`:**
   - a number written `-.33`, without the zero, is now text. In `custom-properties` it reaches your
     code as `"-.33"` and no longer as `-0.33`, as `.33` already did. Write `-0.33`;
@@ -38,6 +42,13 @@ will not be held back for a major bump until the API settles at `1.0.0`.
     copy now gets the library's defaults, and merges with what the key already had. Up to `0.6.0`,
     `llm { SL = ${base} }` failed for a missing `timeout` when `base = null` came before
     `base { ... }`.
+
+### Fixed
+
+- **A whole block after `llm.SL = null` is accepted**
+  ([ADR-0076](docs/adr/0076-a-block-after-a-null-starts-from-nothing.md)). It starts the configuration
+  again, with no key from the lower layers and with the library's defaults. It was refused for a missing
+  `timeout`, which is not a required key. `llm.SL = null` with nothing after it is still refused.
 
 ### Documentation and examples
 
