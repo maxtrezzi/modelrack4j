@@ -8946,3 +8946,61 @@ file loads, and not at the first call.
 - **If both calls of P76 answer**, close this item with the row and no module.
 - **If one of them fails for a reason that Xinference's own client avoids**, run `build/osv-scan.sh` with
   the module first, and take the result to the owner.
+
+### P79 — The parser's refusals, in this library's words
+
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P80 because the
+owner asked for one pull request · **Raised by:** the owner on 2026-12-25, after P72 ·
+[ADR-0075](../adr/0075-say-what-the-parser-refused-in-our-own-words.md)
+
+ADR-0074 covered one message of Typesafe Config and promised nothing about the others. The question was
+whether to cover them one at a time or with one rule.
+
+#### What was found
+
+47 texts, 45 of them with a mistake in the syntax or in a substitution, were given to
+`LlmRegistry.builder().build()` with Typesafe Config `1.4.10`, on 2026-12-25.
+
+- **The parser quotes the text in many of its messages**: after a key, after a block, in JSON, in a path, in
+  an `include`. So one rule: `ParserRefusal` never passes a message on. Fixed words of the message select
+  one of this library's sentences, and a message it does not know gets a general one.
+- **Some of the parser's messages are hard to read anyway.** For a quote that is not closed, it writes the
+  same explanation twice in one message.
+- **The line can be the one after the mistake.** For a missing `=` the parser goes on to the next line
+  before it stops, so the sentence says "or just above it".
+- **A name inside `${ }` is still printed** when it cannot be resolved. The reader needs it.
+- **The example in the reference had a shorter path than the real message**, since P72. It is now the
+  output of a run.
+- **Not changed here:** a `.properties` layer with a wrong `\u` escape throws the JDK's
+  `IllegalArgumentException` from `build()`, and not a `ConfigValidationException`. Its message holds no
+  text of the file.
+
+#### Verified
+
+On 2026-12-25, in a cloud container (OpenJDK 21.0.13, Maven 3.9.11):
+
+- `ParserRefusalTest`, 31 tests: each sentence, a cycle of includes from a layer that is not a file, and the
+  log line of a rejected reload.
+- PIT on `ParserRefusal` and `ConfigLoader`: 21 mutants, all killed.
+
+### P80 — A block that follows a `null`
+
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P79 · **Raised
+by:** P72, as [D11](open-decisions.md#d11--a-block-that-was-null-before), which the owner settled on
+2026-12-25 · [ADR-0076](../adr/0076-a-block-after-a-null-starts-from-nothing.md)
+
+`llm.SL = null` and then a whole `llm.SL { ... }` is accepted, in one file or in two layers. The block has the
+keys written after the `null` and the library's defaults.
+
+#### What was found
+
+- **Copying the keys needs a plain map.** `ConfigValueFactory.fromMap` returns a `ConfigObject` as it is, mark
+  included, so the first version of the change did nothing. The test found it.
+- **The origin has to be put back.** Without it, a message about a missing key does not name the file and the
+  line of the block.
+
+#### Verified
+
+Two tests in `LayeredResolutionTest`: three layers and one file with both lines give the same configuration,
+with no key from below the `null` and with the default `timeout`; and a block that is not complete is refused
+with its file and line.

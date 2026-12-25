@@ -1,6 +1,6 @@
 # ADR-0074: Report a refused join without its values
 
-- **Status:** Accepted
+- **Status:** Accepted — its scope widened by ADR-0075
 - **Date:** 2026-12-25
 - **Supersedes:** —
 - **Amends:** —

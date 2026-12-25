@@ -96,7 +96,8 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0006](0006-named-configurations-with-per-name-diffing.md) | Named configurations, one merged snapshot, per-name diffing | Accepted — the per-name diff amended by ADR-0069 |
 | [0032](0032-description-is-part-of-the-config-record.md) | `description` is an ordinary part of the config record | Accepted |
 | [0047](0047-redact-the-credential-from-llmconfig-tostring.md) | Redact the credential from `LlmConfig.toString()` | Accepted |
-| [0074](0074-report-a-refused-join-without-its-values.md) | Report a refused join without its values | Accepted |
+| [0074](0074-report-a-refused-join-without-its-values.md) | Report a refused join without its values | Accepted — its scope widened by ADR-0075 |
+| [0075](0075-say-what-the-parser-refused-in-our-own-words.md) | Say what the parser refused in our own words | Accepted |
 | [0010](0010-discriminators-only-with-two-real-variants.md) | Discriminated variants only where two real variants exist today | Accepted — estimator-availability premise amended by ADR-0021 |
 | [0004](0004-expose-chatmemoryprovider.md) | Expose `ChatMemoryProvider`, not a bare `ChatMemory` | Accepted — estimator-availability premise amended by ADR-0021 |
 | [0021](0021-token-estimation-is-universal-but-two-cost-classes.md) | Token estimation is universal; the capability that varies is its cost | Accepted — the universality premise amended by ADR-0022 |
@@ -113,6 +114,7 @@ by number, since the numbering only reflects the order of the original appendix.
 | [0056](0056-an-unknown-key-is-an-error.md) | Reject a key the schema does not know | Accepted |
 | [0057](0057-an-empty-configuration-is-valid.md) | A registry with no configurations is valid | Accepted |
 | [0058](0058-null-does-not-remove-a-configuration.md) | Null does not remove a configuration | Accepted |
+| [0076](0076-a-block-after-a-null-starts-from-nothing.md) | A block after a null starts from nothing | Accepted |
 | [0059](0059-the-generic-registry-is-a-source-break.md) | Accept that a generic registry breaks source compatibility | Accepted |
 | [0060](0060-the-registry-hands-over-its-writable-layers.md) | The registry hands over its writable layers | Accepted |
 | [0062](0062-a-provider-declares-its-key-requirements.md) | A provider declares whether a block may or must set `api-key` and `base-url` | Accepted |

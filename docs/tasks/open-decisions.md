@@ -3,7 +3,7 @@
 Items waiting on the owner rather than on work. Do not resolve these unilaterally — each
 one closes by writing an ADR (see [ADR-0001](../adr/0001-record-decisions-as-adrs.md)).
 
-**D1 to D10 are all settled**, so this file is a record rather than a queue right now. A new
+**D1 to D11 are all settled**, so this file is a record rather than a queue right now. A new
 entry here is a question for the owner, not work to pick up, and an entry marked
 `Needs decision` blocks the code that depends on it rather than inviting a guess. Entries stay
 in number order and keep the framing they were decided under, with the outcome at the top.
@@ -764,9 +764,14 @@ takes with `enforce_admins`.
 
 ### D11 — A block that was null before
 
-**Status:** Needs decision · **Raised by:** [P72](post-v1.md#p72--typesafe-config-1410) on 2026-12-25
+**Status:** Settled 2026-12-25 — **accepted: the block starts the configuration again from nothing** ·
+**Settled by:** [ADR-0076](../adr/0076-a-block-after-a-null-starts-from-nothing.md), done in
+[P80](post-v1.md#p80--a-block-that-follows-a-null) ·
+**Raised by:** [P72](post-v1.md#p72--typesafe-config-1410) on 2026-12-25
 
-A block that was `null` earlier, in the same file or in a lower layer, is refused:
+The owner took the first of the two answers below, which was the proposed one.
+
+**As posed.** A block that was `null` earlier, in the same file or in a lower layer, is refused:
 
 ```hocon
 llm.SL = null                       # in base.conf, or a few lines above

@@ -61,7 +61,8 @@ matching no identifier reads as a decision rather than as drift.
 
 **The owner can also put small items together.** P72, P74, P75, P78 and a part of P76 share a branch and
 a pull request because the owner asked for it on 2026-12-25: with one pull request for each small item,
-each one waits for the checks of the one before. Each item keeps its own entry.
+each one waits for the checks of the one before. Each item keeps its own entry. P79 and P80 share a branch
+for the same reason.
 
 ## Status board
 
@@ -162,6 +163,8 @@ Phase 0 gates everything else; nothing below M0 should start before its blockers
 | [P76](post-v1.md#p76--more-services-in-the-catalogue-and-more-of-them-tested) | More services in the catalogue, and more of them tested | In progress — target 0.7.0. llama.cpp, LocalAI and Xinference are done; Cohere, Qwen and OpenRouter wait for a key, LM Studio for the owner's machine |
 | [P77](post-v1.md#p77--cohere-a-row-or-a-module) | Cohere: a row or a module | Blocked — on P76, whose calls say whether `provider = openai` is enough; target 0.7.0 |
 | [P78](post-v1.md#p78--xinference-a-row-or-a-module) | Xinference: a row or a module | **Done** — target 0.7.0; a row and no module |
+| [P79](post-v1.md#p79--the-parsers-refusals-in-this-librarys-words) | The parser's refusals, in this library's words | **Done** — target 0.7.0; the file, the line and the kind of mistake, never the text; ADR-0075 |
+| [P80](post-v1.md#p80--a-block-that-follows-a-null) | A block that follows a `null` | **Done** — target 0.7.0; settles D11; ADR-0076 |
 | [D1](open-decisions.md#d1--glm-route-if-no-maintained-module-exists) | GLM route if no maintained module | **Closed** — never became live |
 | [D2](open-decisions.md#d2--repository-visibility) | Repository visibility | **Settled** — public, not released; ADR-0034 |
 | [D3](open-decisions.md#d3--token-window-memory-on-a-remote-estimator) | Token-window memory on a remote estimator | **Settled** — opt-in flag |
@@ -171,7 +174,7 @@ Phase 0 gates everything else; nothing below M0 should start before its blockers
 | [D7](open-decisions.md#d7--custom-properties-on-a-configuration-block) | Custom properties on a configuration block | **Settled** — carried as text, interpreted by nobody but the application, with an optional caller handler whose parse *is* the validation; ADR-0055 |
 | [D8](open-decisions.md#d8--a-key-the-schema-does-not-know) | A key the schema does not know | **Settled** — an error listing every offending key, not a warning: a warning would repeat on every reload while the bad configuration stayed live; ADR-0056 |
 | [D9](open-decisions.md#d9--finding-the-writable-layer) | Finding the writable layer | **Settled** — `writableSources()` returns a list, because the library will not guess which of two writable layers a caller meant; ADR-0060 |
-| [D11](open-decisions.md#d11--a-block-that-was-null-before) | A block that was `null` before | **Needs decision** — it is refused today for a missing `timeout`, which is not the reason |
+| [D11](open-decisions.md#d11--a-block-that-was-null-before) | A block that was `null` before | **Settled** — accepted: it starts the configuration again; ADR-0076 |
 
 **Phase 0 is complete except for one measurement, and M0 is done — the build is green.** Tasks 0.1–0.7 are
 done; Task 0.8 is done on Linux and open only on the macOS latency figure, which qualifies
