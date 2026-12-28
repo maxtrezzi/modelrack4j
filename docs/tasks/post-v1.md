@@ -9043,10 +9043,12 @@ Run on 2026-12-28 with the jars from Maven Central and a false key.
 
 A *Security* section in the CHANGELOG, which also corrects the `0.6.0` sentence. No code changed.
 
-#### Left for the release
+#### The advisory
 
-The owner publishes the advisory once 0.7.0 is on Central, because it names a fixed version, and corrects
-the workaround in GHSA-5ch6-985w-ccvr. Then the *Security* section gets the link.
+Published on 2026-12-28, once 0.7.0 was on Central, because it names a fixed version:
+[GHSA-v6vj-g8w4-vm2p](https://github.com/maxtrezzi/modelrack4j/security/advisories/GHSA-v6vj-g8w4-vm2p),
+Medium 4.7, CWE-532, no CVE. ADR-0068 does not apply, because the flaw is in this project's own code. The
+workaround in GHSA-5ch6-985w-ccvr no longer advises printing `failure.cause()`.
 
 ### P82 — LangChain4j 1.25.1
 
@@ -9186,7 +9188,4 @@ tree of `dev`. #118 squashed onto `main` as `8a97051`, with the six checks green
 notes. The six dependency snippets, the README's status line, the reference's current release and `AGENTS.md`'s
 Project state name `0.7.0`.
 
-#### Left for the owner
-
-The advisory of [P81](#p81--the-parsers-messages-as-a-security-note), and the correction of
-GHSA-5ch6-985w-ccvr.
+The advisory of [P81](#p81--the-parsers-messages-as-a-security-note) was published the same evening.
