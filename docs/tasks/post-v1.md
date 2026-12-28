@@ -9131,3 +9131,37 @@ form that matters, and `LlmConfig.withoutUserInfo` does not hide it.
   `ParserRefusal`, `BlockReader`, `LlmConfig`, `KeyPolicy` and `SnapshotLoader` all do.
 - The parser's own messages about a value that was read start with the origin too, and are passed on.
 - The reader still has to know which file to correct, so the host and the path stay.
+
+### P85 — 0.7.0: the pre-release check and the release
+
+**Status:** In progress — the check is done, the publish is left · **Branch:** `release/0.7.0` · no ADR ·
+**Raised by:** the owner on 2026-12-28
+
+`0.7.0` carries P72, P74, P75, P78 to P81, P83, and the part of P76 that is done. It is a minor and not `0.6.1`
+because Typesafe Config `1.4.10` refuses files that load with `0.6.0`, and because `getCause()` is now `null` for
+a file that cannot be parsed. The CHANGELOG has the migration for both.
+
+#### Verified
+
+On 2026-12-28, Temurin 25.0.3, on copies of the tree at `0.7.0`:
+
+- `mvn -Prelease -Dgpg.skip=true clean verify` with Maven 3.9.16: BUILD SUCCESS, **578 tests**, no warning. The
+  eight modules with code have their jar, sources and Javadoc, every entry of the eight jars is dated
+  `2026-12-28 00:00`, `NOTICE` is in each, and the `META-INF/services` entry is in the six providers.
+- **The public API of core has not changed**: `javap -public` over the published `0.6.0` jar and this build
+  differs only in `ParserRefusal`, which is not public.
+- **The six provider jars of `0.6.0`, from Central, work with this core**: one block each, with streaming, and
+  with moderation on for OpenAI and Mistral.
+- `mvn -Pintegration verify`: OpenAI, Anthropic, Gemini, Ollama and Mistral answered, chat and streaming. **GLM did
+  not**: its account has no credit, as in P61, and the service said so.
+- **Gemini was slow and not always there**: 178 s for the run that passed, and a 503, *"high demand"*, on a second
+  one. Three calls with `curl`, without this library, took 21 s, 50 s and more than 60 s.
+- `run-atomic.sh`, `run-database.sh`, `run-properties.sh` and `run-rules.sh`: exit 0.
+- `build/osv-scan.sh`: exit 0, 36 packages, the recorded JJWT finding filtered. `python3 build/check-docs.py`: no
+  problems.
+
+#### Left
+
+The pull request to `main`, the signed deploy, the check against Central, the version in the dependency snippets
+and status lines, the tag and the GitHub release. Then the advisory of
+[P81](#p81--the-parsers-messages-as-a-security-note), and the correction of GHSA-5ch6-985w-ccvr.

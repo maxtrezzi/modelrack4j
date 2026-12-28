@@ -9,7 +9,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 release. Breaking changes will be called out under **Changed** with the migration, but they
 will not be held back for a major bump until the API settles at `1.0.0`.
 
-## [Unreleased]
+## [0.7.0] — 2026-12-28
 
 ### Changed
 
@@ -75,6 +75,9 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   **Do not put a password or a token in the address of an `include url(...)`**, as in
   `include url("https://config.example.com/llm.conf?token=...")`. The address is still printed when
   something in the included file is refused, because it says which file to correct.
+- **JJWT advisory GHSA-j78m-9g88-c867: there is still no fixed version.** `modelrack4j-provider-glm`
+  `0.7.0` brings `jjwt-impl` `0.13.0`, as every release before it. Using the GLM provider does not expose
+  your application. The [`0.6.0` notes](#060--2026-12-23) say who is exposed, and what to do.
 
 ### Documentation and examples
 
@@ -1038,6 +1041,7 @@ than listed as one long **Added** block.
   version once and forever, so a tag written first would be a promise the publish might not
   keep (ADR-0045).
 -->
+[0.7.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.7.0
 [0.6.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.6.0
 [0.5.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.5.0
 [0.4.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.4.0
