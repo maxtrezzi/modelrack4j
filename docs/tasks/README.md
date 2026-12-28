@@ -169,7 +169,7 @@ Phase 0 gates everything else; nothing below M0 should start before its blockers
 | [P82](post-v1.md#p82--langchain4j-1251) | LangChain4j `1.25.1` | Blocked — on `langchain4j-community-bom` `1.25.1-beta35`, not on Central on 2026-12-28; 0.7.0 does not wait for it |
 | [P83](post-v1.md#p83--an-external-review-before-070) | An external review before 0.7.0 | **Done** — target 0.7.0; an `include url(...)` that cannot be loaded was reported as unreadable text, and now has its own sentence |
 | [P84](post-v1.md#p84--secrets-in-the-address-of-an-include-url) | Secrets in the address of an `include url(...)` | Not started — no target release; the CHANGELOG of 0.7.0 warns about it |
-| [P85](post-v1.md#p85--070-the-pre-release-check-and-the-release) | 0.7.0: the pre-release check and the release | In progress — the check is done on 2026-12-28; the publish is left |
+| [P85](post-v1.md#p85--070-the-pre-release-check-and-the-release) | 0.7.0: the pre-release check and the release | **Done** — on Maven Central 2026-12-28, verified from an empty local repository and byte for byte against the release build |
 | [D1](open-decisions.md#d1--glm-route-if-no-maintained-module-exists) | GLM route if no maintained module | **Closed** — never became live |
 | [D2](open-decisions.md#d2--repository-visibility) | Repository visibility | **Settled** — public, not released; ADR-0034 |
 | [D3](open-decisions.md#d3--token-window-memory-on-a-remote-estimator) | Token-window memory on a remote estimator | **Settled** — opt-in flag |

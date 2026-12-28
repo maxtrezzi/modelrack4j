@@ -9134,7 +9134,7 @@ form that matters, and `LlmConfig.withoutUserInfo` does not hide it.
 
 ### P85 — 0.7.0: the pre-release check and the release
 
-**Status:** In progress — the check is done, the publish is left · **Branch:** `release/0.7.0` · no ADR ·
+**Status:** Done — on Maven Central 2026-12-28 · **Branches:** `release/0.7.0`, `docs/0.7.0-on-central` · no ADR ·
 **Raised by:** the owner on 2026-12-28
 
 `0.7.0` carries P72, P74, P75, P78 to P81, P83, and the part of P76 that is done. It is a minor and not `0.6.1`
@@ -9160,8 +9160,33 @@ On 2026-12-28, Temurin 25.0.3, on copies of the tree at `0.7.0`:
 - `build/osv-scan.sh`: exit 0, 36 packages, the recorded JJWT finding filtered. `python3 build/check-docs.py`: no
   problems.
 
-#### Left
+#### Published
 
-The pull request to `main`, the signed deploy, the check against Central, the version in the dependency snippets
-and status lines, the tag and the GitHub release. Then the advisory of
-[P81](#p81--the-parsers-messages-as-a-security-note), and the correction of GHSA-5ch6-985w-ccvr.
+The version commit is `048220b` on `dev` (#117). `release/0.7.0-main` was made from it with
+`git merge -s ours origin/main` (ADR-0067): `git diff origin/dev HEAD` was empty and `git merge-tree` gave the
+tree of `dev`. #118 squashed onto `main` as `8a97051`, with the six checks green and the same tree as `dev`.
+
+**From `main` at `8a97051`**, with Maven 3.9.16, the second signing key and no `-B`:
+
+- the dry run, with both Central URLs at `127.0.0.1:1`, failed at the upload as intended.
+  `build/check-release-bundle.sh` passed, and all 30 signatures verified against the release key;
+- `mvn -Prelease clean deploy` uploaded deployment `2545ba35-6eff-4345-8e6e-0e2e6cbcd333`, whose 30 artifacts were
+  the dry run's byte for byte. It reached `VALIDATED`, and the owner pressed Publish. `maven-metadata.xml` is dated
+  17:53:07 UTC.
+
+**Verified against Central**, the same evening:
+
+- the POM of all nine published modules answers `200`, and `modelrack4j-examples` answers `404`;
+- the 30 artifacts carry a valid signature by the release key and match the release build byte for byte;
+- a new application that imports `modelrack4j-bom` `0.7.0` and declares the six providers resolves into an empty
+  local repository, compiles, and builds one block for each provider. Given `api-key "sk-..."` without the `=`,
+  the message does not have the key, and `getCause()` is `null`.
+
+**After the publish:** the tag `v0.7.0` on `8a97051` and the GitHub release, marked latest, with the CHANGELOG's
+notes. The six dependency snippets, the README's status line, the reference's current release and `AGENTS.md`'s
+Project state name `0.7.0`.
+
+#### Left for the owner
+
+The advisory of [P81](#p81--the-parsers-messages-as-a-security-note), and the correction of
+GHSA-5ch6-985w-ccvr.
