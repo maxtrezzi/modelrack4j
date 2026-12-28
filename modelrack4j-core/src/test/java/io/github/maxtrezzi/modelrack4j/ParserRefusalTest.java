@@ -18,13 +18,17 @@ package io.github.maxtrezzi.modelrack4j;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
+import com.sun.net.httpserver.HttpServer;
 import io.github.maxtrezzi.modelrack4j.testing.RecordingLogs;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -136,8 +140,7 @@ class ParserRefusalTest {
         Path file = dir.resolve("app." + mistake.extension());
         write(file, mistake.text());
 
-        ConfigValidationException refused = catchThrowableOfType(ConfigValidationException.class,
-                () -> LlmRegistry.builder().configFiles(file).build().close());
+        ConfigValidationException refused = refusalOf(file);
 
         assertThat(refused)
                 .hasMessageStartingWith("Configuration source " + file + " could not be parsed: "
@@ -168,6 +171,38 @@ class ParserRefusalTest {
     }
 
     @Test
+    @DisplayName("an included address that cannot be loaded is not reported as unreadable text")
+    void anIncludedAddressThatCannotBeLoadedIsReported() throws IOException {
+        HttpServer server = HttpServer.create(
+                new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            exchange.sendResponseHeaders(403, -1);
+            exchange.close();
+        });
+        server.start();
+        Path file = dir.resolve("app.conf");
+        write(file, "include url(\"http://127.0.0.1:" + server.getAddress().getPort()
+                + "/models.conf?token=" + SECRET + "\")\n" + VALID);
+
+        ConfigValidationException forbidden;
+        try {
+            forbidden = refusalOf(file);
+        } finally {
+            server.stop(0);
+        }
+        ConfigValidationException noAnswer = refusalOf(file);
+
+        for (ConfigValidationException refused : List.of(forbidden, noAnswer)) {
+            assertThat(refused)
+                    .hasMessageStartingWith("Configuration source " + file)
+                    .hasMessageContaining("an include url(...) names an address that cannot be"
+                            + " loaded")
+                    .hasMessageEndingWith(NOT_SHOWN);
+            assertPrintsNoSecret(refused);
+        }
+    }
+
+    @Test
     @DisplayName("a rejected reload logs the mistake and not the text")
     void reload_logsNoText() throws IOException {
         Path file = dir.resolve("app.conf");
@@ -188,6 +223,11 @@ class ParserRefusalTest {
                             .contains("a key has no '=' or ':' after it")
                             .doesNotContain(SECRET));
         }
+    }
+
+    private static ConfigValidationException refusalOf(Path file) {
+        return catchThrowableOfType(ConfigValidationException.class,
+                () -> LlmRegistry.builder().configFiles(file).build().close());
     }
 
     /** A layer with one block, whose line 4 is the one given. */
