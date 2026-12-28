@@ -30,7 +30,8 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   ([ADR-0074](docs/adr/0074-report-a-refused-join-without-its-values.md),
   [ADR-0075](docs/adr/0075-say-what-the-parser-refused-in-our-own-words.md)). The message names the
   file, the line and the kind of mistake, for example "a key has no '=' or ':' after it". Typesafe
-  Config's own messages repeat the text they could not read, which can be an API key.
+  Config's own messages repeat the text they could not read, which can be an API key: see *Security*
+  below.
 
   **Migration:** the type is still `ConfigValidationException`, but the message is different, and
   `getCause()` is now `null` where it was Typesafe Config's exception. A `${VAR}` that is not set is
@@ -49,6 +50,27 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   ([ADR-0076](docs/adr/0076-a-block-after-a-null-starts-from-nothing.md)). It starts the configuration
   again, with no key from the lower layers and with the library's defaults. It was refused for a missing
   `timeout`, which is not a required key. `llm.SL = null` with nothing after it is still refused.
+
+### Security
+
+- **A mistake in a configuration file could put an API key in your logs.** Versions `0.1.0` to `0.6.0`
+  are affected. The message about a file that cannot be parsed repeated the text beside the mistake, and
+  that text can be the key: a missing `=`, as in `api-key "sk-..."`, was enough. The message is in the
+  exception that `build()`, `reload()` and `store()` throw, and in the `cause()` of a `ReloadFailure`.
+  **With `watch(true)`, the library also wrote it in the log itself, at `WARN`**, when it refused the
+  file.
+
+  A key that comes from an environment variable could be printed too, by a less common mistake: a `{ }`
+  block or a `[ ]` list beside the key, as in `api-key = ${OPENAI_API_KEY} []`, or another `${VAR}` beside
+  the block that holds the key.
+
+  These messages no longer repeat the text: see *Changed* above. **After the upgrade, look in your
+  existing logs.** If a key is there, replace it with a new one. The `0.6.0` notes say that the library
+  never logs the text of a layer, and for these messages that was wrong.
+
+  **Keep writing `${OPENAI_API_KEY}` in the file, and not the key.** A text that can be parsed is still
+  shown when something in it is refused. For example, `api-key "sk-..." model-name = m` has two mistakes
+  on one line. It is read as one long key name, and the message about an unknown key prints that name.
 
 ### Documentation and examples
 
