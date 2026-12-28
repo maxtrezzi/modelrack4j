@@ -8796,7 +8796,8 @@ link.
 ### P76 — More services in the catalogue, and more of them tested
 
 **Status:** In progress — llama.cpp, LocalAI and Xinference done on 2026-12-25; Cohere, Qwen and
-OpenRouter wait for a key, LM Studio for the owner's machine · target 0.7.0 · **Branch:**
+OpenRouter wait for a key, LM Studio for the owner's machine · the three are in 0.7.0, and the rest has
+no target release since 2026-12-28 (P81) · **Branch:**
 `claude/wonderful-cray-vll0ef`, shared with P72, P74 and P75 · **Raised by:** the owner on 2026-12-25
 
 [The catalogue](../manual/providers.md) (P57) has fifteen rows: six **Module**, three **Tested** and six
@@ -8875,7 +8876,7 @@ The page now has eighteen rows: six **Module**, six **Tested** and six **Declare
 ### P77 — Cohere: a row or a module
 
 **Status:** Blocked — on [P76](#p76--more-services-in-the-catalogue-and-more-of-them-tested), whose two
-calls say whether `provider = openai` is enough · target 0.7.0 · **Raised by:** the owner on 2026-12-25
+calls say whether `provider = openai` is enough · no target release since 2026-12-28 (P81) · **Raised by:** the owner on 2026-12-25
 
 LangChain4j has a module, `langchain4j-community-cohere`, on the beta line. Cohere also documents an
 address that speaks the OpenAI protocol. ADR-0062 refused a module for LocalAI because
@@ -9004,3 +9005,77 @@ keys written after the `null` and the library's defaults.
 Two tests in `LayeredResolutionTest`: three layers and one file with both lines give the same configuration,
 with no key from below the `null` and with the default `timeout`; and a block that is not complete is refused
 with its file and line.
+
+### P81 — The parser's messages, as a security note
+
+**Status:** Done — target 0.7.0 · **Branch:** `task/p81-security-note-for-0.7.0` · **Raised by:** a review of
+[P72](#p72--typesafe-config-1410) and [P79](#p79--the-parsers-refusals-in-this-librarys-words) on
+2026-12-28; taken on by the owner the same day
+
+P79 stopped the parser's messages from repeating the text of a file. The CHANGELOG described that as a
+message that changes, and did not say that the published versions print a key. The owner also moved what is
+left of P76, and P77, out of 0.7.0, because they wait for keys that are not there.
+
+#### What was found
+
+Run on 2026-12-28 with the jars from Maven Central and a false key.
+
+- **All six published versions print the key** for `api-key "sk-..."`, without the `=`: in the message and
+  in its cause.
+- **All six also log it by themselves.** With `watch(true)`, the `WARN` line of a refused reload has it. The
+  message of `reload()` and the `cause()` of a `ReloadFailure` have it too, and so does the message of
+  `store()`, tried on `0.6.0`.
+- **A key from an environment variable can be printed as well.** On `0.6.0`, seven of ten texts did it, all
+  while substitutions were resolved: `api-key = ${VAR} []`, for example, or another `${VAR}` beside the
+  block that holds the key.
+- **One wrong character is enough on `0.6.0` and not on `dev`.** Every text one character away from three
+  sample files, 14,102 in all, went through `build()`: the key was printed for 464 of them on `0.6.0`, and
+  for none on `dev` at `a96196c`.
+- **Two mistakes on one line can still print it.** `api-key "sk-..." model-name = m` parses, as one long
+  key name, and the message about an unknown key prints that name. The message about an unknown provider
+  does the same with `provider = openai api-key "sk-..."`. ADR-0075 leaves the messages about parsed text
+  as they are, and the CHANGELOG says so.
+- **Two published texts are wrong about this.** The `0.6.0` notes say that the library never logs the text
+  of a layer. GHSA-5ch6-985w-ccvr advises printing `failure.cause()` in place of the `ReloadFailure`, and
+  up to `0.6.0` that can print the key.
+
+#### What was done
+
+A *Security* section in the CHANGELOG, which also corrects the `0.6.0` sentence. No code changed.
+
+#### Left for the release
+
+The owner publishes the advisory once 0.7.0 is on Central, because it names a fixed version, and corrects
+the workaround in GHSA-5ch6-985w-ccvr. Then the *Security* section gets the link.
+
+### P82 — LangChain4j 1.25.1
+
+**Status:** Blocked — on `langchain4j-community-bom` `1.25.1-beta35`, which was not on Central on
+2026-12-28 · 0.7.0 does not wait for it · **Raised by:** the owner's go-ahead for P81 on 2026-12-28
+
+`1.25.1` came out on 2026-12-28. ADR-0022 moves both BOMs together, always, and the community one is still at
+`1.25.0-beta35`. For `1.24.1`, it came out seven days after the other.
+
+#### What was read
+
+From the release notes and the comparison of the two tags, on 2026-12-28:
+
+- **No main source changes in the five stable provider modules used here.** In what they share, the JDK
+  HTTP client gets a `followRedirects` option, and keeps its own default when nobody sets it.
+- **What reaches an application is in `AiServices`**: `TokenStream.cancel()`, and fixes to the loop that
+  runs tools.
+- The breaking changes are in MCP, document parsers and embedding stores, and none of those is in this
+  project's tree.
+
+#### Already measured
+
+On 2026-12-28, in a copy of `dev` at `a96196c` with only `langchain4j.version` changed: `mvn verify` passes
+with 577 tests, `DependencyConvergence` included, and core's `compile` scope differs only in the version of
+the two LangChain4j artifacts. The community BOM stayed at `1.25.0-beta35` there, which is the mix that
+ADR-0022 forbids in a commit.
+
+#### What to do
+
+When the community BOM is on Central: move both properties, check SLF4J, Jackson and `jspecify` as
+[P61](#p61--langchain4j-1250-which-fixes-ghsa-3465-jj5v-v897) did, and find the sentences that name
+`1.25.0`.

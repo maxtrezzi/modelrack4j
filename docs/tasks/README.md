@@ -160,11 +160,13 @@ Phase 0 gates everything else; nothing below M0 should start before its blockers
 | [P73](post-v1.md#p73--a-fixed-jjwt-impl-by-2027-01-31) | A fixed `jjwt-impl`, by 2027-01-31 | Blocked — on a release of `jjwt` upstream; target 0.7.0. The exception in `osv-scanner.toml` ends on that date either way |
 | [P74](post-v1.md#p74--a-guide-to-testing-an-application-without-a-provider) | A guide to testing an application without a provider | **Done** — target 0.7.0; the page's code is compiled and run in the build |
 | [P75](post-v1.md#p75--a-shorter-readme) | A shorter README | **Done** — target 0.7.0; 7,543 words to 4,737 |
-| [P76](post-v1.md#p76--more-services-in-the-catalogue-and-more-of-them-tested) | More services in the catalogue, and more of them tested | In progress — target 0.7.0. llama.cpp, LocalAI and Xinference are done; Cohere, Qwen and OpenRouter wait for a key, LM Studio for the owner's machine |
-| [P77](post-v1.md#p77--cohere-a-row-or-a-module) | Cohere: a row or a module | Blocked — on P76, whose calls say whether `provider = openai` is enough; target 0.7.0 |
+| [P76](post-v1.md#p76--more-services-in-the-catalogue-and-more-of-them-tested) | More services in the catalogue, and more of them tested | In progress — llama.cpp, LocalAI and Xinference are done and are in 0.7.0; the rest has no target release. Cohere, Qwen and OpenRouter wait for a key, LM Studio for the owner's machine |
+| [P77](post-v1.md#p77--cohere-a-row-or-a-module) | Cohere: a row or a module | Blocked — on P76, whose calls say whether `provider = openai` is enough; no target release |
 | [P78](post-v1.md#p78--xinference-a-row-or-a-module) | Xinference: a row or a module | **Done** — target 0.7.0; a row and no module |
 | [P79](post-v1.md#p79--the-parsers-refusals-in-this-librarys-words) | The parser's refusals, in this library's words | **Done** — target 0.7.0; the file, the line and the kind of mistake, never the text; ADR-0075 |
 | [P80](post-v1.md#p80--a-block-that-follows-a-null) | A block that follows a `null` | **Done** — target 0.7.0; settles D11; ADR-0076 |
+| [P81](post-v1.md#p81--the-parsers-messages-as-a-security-note) | The parser's messages, as a security note | **Done** — target 0.7.0; `0.1.0` to `0.6.0` print a key after one mistake in the syntax, and log it with `watch(true)`; the advisory is published with the release |
+| [P82](post-v1.md#p82--langchain4j-1251) | LangChain4j `1.25.1` | Blocked — on `langchain4j-community-bom` `1.25.1-beta35`, not on Central on 2026-12-28; 0.7.0 does not wait for it |
 | [D1](open-decisions.md#d1--glm-route-if-no-maintained-module-exists) | GLM route if no maintained module | **Closed** — never became live |
 | [D2](open-decisions.md#d2--repository-visibility) | Repository visibility | **Settled** — public, not released; ADR-0034 |
 | [D3](open-decisions.md#d3--token-window-memory-on-a-remote-estimator) | Token-window memory on a remote estimator | **Settled** — opt-in flag |
