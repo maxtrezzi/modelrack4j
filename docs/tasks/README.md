@@ -167,6 +167,8 @@ Phase 0 gates everything else; nothing below M0 should start before its blockers
 | [P80](post-v1.md#p80--a-block-that-follows-a-null) | A block that follows a `null` | **Done** — target 0.7.0; settles D11; ADR-0076 |
 | [P81](post-v1.md#p81--the-parsers-messages-as-a-security-note) | The parser's messages, as a security note | **Done** — target 0.7.0; `0.1.0` to `0.6.0` print a key after one mistake in the syntax, and log it with `watch(true)`; the advisory is published with the release |
 | [P82](post-v1.md#p82--langchain4j-1251) | LangChain4j `1.25.1` | Blocked — on `langchain4j-community-bom` `1.25.1-beta35`, not on Central on 2026-12-28; 0.7.0 does not wait for it |
+| [P83](post-v1.md#p83--an-external-review-before-070) | An external review before 0.7.0 | **Done** — target 0.7.0; an `include url(...)` that cannot be loaded was reported as unreadable text, and now has its own sentence |
+| [P84](post-v1.md#p84--secrets-in-the-address-of-an-include-url) | Secrets in the address of an `include url(...)` | Not started — no target release; the CHANGELOG of 0.7.0 warns about it |
 | [D1](open-decisions.md#d1--glm-route-if-no-maintained-module-exists) | GLM route if no maintained module | **Closed** — never became live |
 | [D2](open-decisions.md#d2--repository-visibility) | Repository visibility | **Settled** — public, not released; ADR-0034 |
 | [D3](open-decisions.md#d3--token-window-memory-on-a-remote-estimator) | Token-window memory on a remote estimator | **Settled** — opt-in flag |

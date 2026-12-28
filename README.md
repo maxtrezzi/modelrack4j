@@ -580,7 +580,7 @@ have chat and streaming:
 
 | `provider =` | Moderation | Token counting | `api-key` | `base-url` |
 |---|---|---|---|---|
-| `openai` | ✅ | on your machine | optional | optional |
+| `openai` | ✅ | on your machine | required without `base-url` | optional |
 | `anthropic` | ❌ | a billed call | required | optional |
 | `gemini` | ❌ | a billed call | required | optional |
 | `glm` | ❌ | ❌ | required | optional |

@@ -1330,7 +1330,7 @@ and how sure each row is.
 
 | Module | `provider =` | Chat | Streaming | Moderation | Token estimation | `api-key` | `base-url` |
 |---|---|---|---|---|---|---|---|
-| `modelrack4j-provider-openai` | `openai` | ✅ | ✅ | ✅ | **local** | optional | optional |
+| `modelrack4j-provider-openai` | `openai` | ✅ | ✅ | ✅ | **local** | required without `base-url` | optional |
 | `modelrack4j-provider-anthropic` | `anthropic` | ✅ | ✅ | ❌ | remote | required | optional |
 | `modelrack4j-provider-gemini` | `gemini` | ✅ | ✅ | ❌ | remote | required | optional |
 | `modelrack4j-provider-glm` | `glm` | ✅ | ✅ | ❌ | none | required | optional |

@@ -9079,3 +9079,55 @@ ADR-0022 forbids in a commit.
 When the community BOM is on Central: move both properties, check SLF4J, Jackson and `jspecify` as
 [P61](#p61--langchain4j-1250-which-fixes-ghsa-3465-jj5v-v897) did, and find the sentences that name
 `1.25.0`.
+
+### P83 — An external review before 0.7.0
+
+**Status:** Done — target 0.7.0 · **Branch:** `task/p83-review-before-0.7.0` · **Raised by:** the owner, who had
+another tool review `v0.6.0..dev` on 2026-12-28
+
+The review found nothing that blocks the release. Each point was run against `dev` at `89370c8` before anything
+was changed.
+
+#### What was found
+
+- **A defect the review did not name, met while checking its point about `include url(...)`.** When the server
+  of an included address does not answer, or answers 401, the parser says *"Cannot load config from URL"*.
+  `ParserRefusal` had no sentence for it, so the reader was told that the text could not be read. `0.6.0` gave
+  the right reason. The message now says that the address cannot be loaded.
+- **The address of an include can hold a secret, and it is printed**: see
+  [P84](#p84--secrets-in-the-address-of-an-include-url).
+- **`api-key` was "optional" for `openai` in two tables**, and it is required without a `base-url`. The text
+  around the tables said so already.
+- **A cycle of `${ }` needs no sentence of its own.** The review expected `ConfigException.BadValue`. The five
+  cycles tried that cannot be resolved give `UnresolvedSubstitution`, whose message names the cycle.
+- **`describe()` needs no guard on `substring`.** In `1.4.10`, every constructor of `ConfigException` that takes
+  an origin starts the message with it.
+- **A value in the wrong field is printed**, for example `timeout = "sk-..."`. ADR-0075 decided that.
+
+#### Verified
+
+A test with a server that answers 403, and with the same address once the server is closed. It failed before the
+change.
+
+### P84 — Secrets in the address of an include url
+
+**Status:** Not started — no target release · **Raised by:** [P83](#p83--an-external-review-before-070)
+
+`include url("https://host/llm.conf?token=...")` works, and the address is part of the origin of every value read
+from it. So it is printed wherever this library prints an origin.
+
+#### What was found
+
+Run on 2026-12-28 with a local server, on `0.6.0` and on `dev`. Both print the address for a syntax mistake in
+the included file, for an unknown key, for a bad value, and for an `include required(url(...))` that is not there.
+`0.6.0` also prints it when the server does not answer; `dev` does not.
+
+**`user:password@` in the address does not work anyway**: Java sent no `Authorization` header. The query is the
+form that matters, and `LlmConfig.withoutUserInfo` does not hide it.
+
+#### What to do
+
+- Hide the query and the user of an address in one place, and use it wherever an origin is printed:
+  `ParserRefusal`, `BlockReader`, `LlmConfig`, `KeyPolicy` and `SnapshotLoader` all do.
+- The parser's own messages about a value that was read start with the origin too, and are passed on.
+- The reader still has to know which file to correct, so the host and the path stay.

@@ -72,6 +72,10 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   shown when something in it is refused. For example, `api-key "sk-..." model-name = m` has two mistakes
   on one line. It is read as one long key name, and the message about an unknown key prints that name.
 
+  **Do not put a password or a token in the address of an `include url(...)`**, as in
+  `include url("https://config.example.com/llm.conf?token=...")`. The address is still printed when
+  something in the included file is refused, because it says which file to correct.
+
 ### Documentation and examples
 
 - **[Testing your application](docs/manual/testing.md)**, a new page of the manual: how to test your

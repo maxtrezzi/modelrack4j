@@ -48,6 +48,9 @@ final class ParserRefusal {
      * say why.
      */
     private static final List<Reason> REASONS = List.of(
+            new Reason("an include url(...) names an address that cannot be loaded: the server"
+                    + " did not answer, or it refused the request.",
+                    "Cannot load config from URL"),
             new Reason("a key has no '=' or ':' after it, on this line or just above it. A"
                     + " value that continues on a second line gives the same error.",
                     "may not be followed by token"),
