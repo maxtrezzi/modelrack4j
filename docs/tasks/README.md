@@ -165,7 +165,7 @@ Phase 0 gates everything else; nothing below M0 should start before its blockers
 | [P78](post-v1.md#p78--xinference-a-row-or-a-module) | Xinference: a row or a module | **Done** — target 0.7.0; a row and no module |
 | [P79](post-v1.md#p79--the-parsers-refusals-in-this-librarys-words) | The parser's refusals, in this library's words | **Done** — target 0.7.0; the file, the line and the kind of mistake, never the text; ADR-0075 |
 | [P80](post-v1.md#p80--a-block-that-follows-a-null) | A block that follows a `null` | **Done** — target 0.7.0; settles D11; ADR-0076 |
-| [P81](post-v1.md#p81--the-parsers-messages-as-a-security-note) | The parser's messages, as a security note | **Done** — target 0.7.0; `0.1.0` to `0.6.0` print a key after one mistake in the syntax, and log it with `watch(true)`; the advisory is published with the release |
+| [P81](post-v1.md#p81--the-parsers-messages-as-a-security-note) | The parser's messages, as a security note | **Done** — target 0.7.0; `0.1.0` to `0.6.0` print a key after one mistake in the syntax, and log it with `watch(true)`; the advisory is GHSA-v6vj-g8w4-vm2p |
 | [P82](post-v1.md#p82--langchain4j-1251) | LangChain4j `1.25.1` | Blocked — on `langchain4j-community-bom` `1.25.1-beta35`, not on Central on 2026-12-28; 0.7.0 does not wait for it |
 | [P83](post-v1.md#p83--an-external-review-before-070) | An external review before 0.7.0 | **Done** — target 0.7.0; an `include url(...)` that cannot be loaded was reported as unreadable text, and now has its own sentence |
 | [P84](post-v1.md#p84--secrets-in-the-address-of-an-include-url) | Secrets in the address of an `include url(...)` | Not started — no target release; the CHANGELOG of 0.7.0 warns about it |

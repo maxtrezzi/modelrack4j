@@ -70,7 +70,8 @@ Nothing yet.
 
   These messages no longer repeat the text: see *Changed* above. **After the upgrade, look in your
   existing logs.** If a key is there, replace it with a new one. The `0.6.0` notes say that the library
-  never logs the text of a layer, and for these messages that was wrong.
+  never logs the text of a layer, and for these messages that was wrong. The security advisory is
+  [GHSA-v6vj-g8w4-vm2p](https://github.com/maxtrezzi/modelrack4j/security/advisories/GHSA-v6vj-g8w4-vm2p).
 
   **Keep writing `${OPENAI_API_KEY}` in the file, and not the key.** A text that can be parsed is still
   shown when something in it is refused. For example, `api-key "sk-..." model-name = m` has two mistakes
