@@ -13,7 +13,7 @@
 
   <groupId>io.github.maxtrezzi</groupId>
   <artifactId>modelrack4j-parent</artifactId>
-  <version>0.6.0</version>
+  <version>0.7.0</version>
   <packaging>pom</packaging>
 
   <name>modelrack4j</name>
@@ -79,7 +79,7 @@
       build embeds "now" and nobody downstream can verify that a published jar was built
       from the tag it claims. Bump this at each release, to that release's date.
     -->
-    <project.build.outputTimestamp>2026-12-23T00:00:00Z</project.build.outputTimestamp>
+    <project.build.outputTimestamp>2026-12-28T00:00:00Z</project.build.outputTimestamp>
 
     <!--
       A1: the JPMS module name every published jar advertises. Overridden per module. It
@@ -97,7 +97,7 @@
     <langchain4j.version>1.25.0</langchain4j.version>
     <langchain4j.community.version>1.25.0-beta35</langchain4j.community.version>
 
-    <typesafe-config.version>1.4.9</typesafe-config.version>
+    <typesafe-config.version>1.4.10</typesafe-config.version>
     <!--
       Not managed by either LangChain4j BOM, so it is pinned here, and modelrack4j-bom passes the
       pin on to applications. Keep it equal to the version langchain4j-core declares (2.0.20 at

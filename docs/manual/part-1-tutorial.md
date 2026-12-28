@@ -90,7 +90,7 @@ these instead:
 ```
 
 ```hocon
-    # any server that speaks the OpenAI protocol: Ollama, LocalAI, llama.cpp, vLLM, LM Studio
+    # any server that speaks the OpenAI protocol: Ollama, llama.cpp, LocalAI, vLLM, LM Studio
     provider    = openai
     base-url    = "http://localhost:11434/v1"
     model-name  = "llama3.2"
@@ -553,7 +553,7 @@ belongs to the same one. Part 2 explains
     <dependency>
       <groupId>io.github.maxtrezzi</groupId>
       <artifactId>modelrack4j-bom</artifactId>
-      <version>0.5.0</version>
+      <version>0.6.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -700,10 +700,6 @@ small stable values rather than for data.
 Everything so far moves choices from Java into a configuration file. Sometimes you want to draw
 a line the other way: keep the rest configurable, while stopping a file edit from setting a
 value that breaks your application or violates a rule it cannot relax.
-
-> **Key rules are not in `0.5.0`**, the version step 10 puts in your POM. They arrive in
-> `0.6.0`, which is not published yet. The checkout you built in step 1 already has them, so
-> the example below runs.
 
 Three common cases:
 
@@ -867,6 +863,7 @@ The reference has the details, in
 
 - **[Part 2 — Reference](part-2-reference.md)** — the complete schema, the full API, what a
   reload guarantees exactly, the provider matrix, and how to add a provider of your own.
+- **[Testing your application](testing.md)** — tests that run offline and cost nothing.
 - **[Troubleshooting](part-2-reference.md#troubleshooting)** — symptoms, causes, fixes.
 - **[Javadoc](https://javadoc.io/doc/io.github.maxtrezzi/modelrack4j-core)** — of the published
   releases.

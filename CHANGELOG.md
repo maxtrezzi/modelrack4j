@@ -9,6 +9,88 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 release. Breaking changes will be called out under **Changed** with the migration, but they
 will not be held back for a major bump until the API settles at `1.0.0`.
 
+## [0.7.0] — 2026-12-28
+
+### Changed
+
+- **Typesafe Config moves from `1.4.9` to `1.4.10`, which refuses some files that load today.** Text
+  beside a `{ }` block or a `[ ]` list used to be dropped in silence. Now it is an error, so an
+  application whose file contains it does not start, and a reload or a `store()` is refused:
+
+  | In the file | Up to `0.6.0` | Now |
+  |---|---|---|
+  | `SL = { ... };` | the `;` was dropped | refused |
+  | `stop = [a, b] c`, inside `custom-properties` | the `c` was dropped | refused |
+  | `SL = { ... } ${x}`, where `x` is a word | the word was dropped | refused |
+
+  **Migration:** remove the text after the bracket, or put it on a line of its own if it is another
+  key. A comment or a comma after the bracket is still fine. `SL { ... };`, without the `=`, was
+  already refused.
+- **A file that cannot be parsed is reported in this library's own words, without the text**
+  ([ADR-0074](docs/adr/0074-report-a-refused-join-without-its-values.md),
+  [ADR-0075](docs/adr/0075-say-what-the-parser-refused-in-our-own-words.md)). The message names the
+  file, the line and the kind of mistake, for example "a key has no '=' or ':' after it". Typesafe
+  Config's own messages repeat the text they could not read, which can be an API key: see *Security*
+  below.
+
+  **Migration:** the type is still `ConfigValidationException`, but the message is different, and
+  `getCause()` is now `null` where it was Typesafe Config's exception. A `${VAR}` that is not set is
+  reported as before, with its name and its cause.
+- **Two smaller changes that come with `1.4.10`:**
+  - a number written `-.33`, without the zero, is now text. In `custom-properties` it reaches your
+    code as `"-.33"` and no longer as `-0.33`, as `.33` already did. Write `-0.33`;
+  - a block copied with `${other}` no longer carries a `null` that `other` had before its value. The
+    copy now gets the library's defaults, and merges with what the key already had. Up to `0.6.0`,
+    `llm { SL = ${base} }` failed for a missing `timeout` when `base = null` came before
+    `base { ... }`.
+
+### Fixed
+
+- **A whole block after `llm.SL = null` is accepted**
+  ([ADR-0076](docs/adr/0076-a-block-after-a-null-starts-from-nothing.md)). It starts the configuration
+  again, with no key from the lower layers and with the library's defaults. It was refused for a missing
+  `timeout`, which is not a required key. `llm.SL = null` with nothing after it is still refused.
+
+### Security
+
+- **A mistake in a configuration file could put an API key in your logs.** Versions `0.1.0` to `0.6.0`
+  are affected. The message about a file that cannot be parsed repeated the text beside the mistake, and
+  that text can be the key: a missing `=`, as in `api-key "sk-..."`, was enough. The message is in the
+  exception that `build()`, `reload()` and `store()` throw, and in the `cause()` of a `ReloadFailure`.
+  **With `watch(true)`, the library also wrote it in the log itself, at `WARN`**, when it refused the
+  file.
+
+  A key that comes from an environment variable could be printed too, by a less common mistake: a `{ }`
+  block or a `[ ]` list beside the key, as in `api-key = ${OPENAI_API_KEY} []`, or another `${VAR}` beside
+  the block that holds the key.
+
+  These messages no longer repeat the text: see *Changed* above. **After the upgrade, look in your
+  existing logs.** If a key is there, replace it with a new one. The `0.6.0` notes say that the library
+  never logs the text of a layer, and for these messages that was wrong.
+
+  **Keep writing `${OPENAI_API_KEY}` in the file, and not the key.** A text that can be parsed is still
+  shown when something in it is refused. For example, `api-key "sk-..." model-name = m` has two mistakes
+  on one line. It is read as one long key name, and the message about an unknown key prints that name.
+
+  **Do not put a password or a token in the address of an `include url(...)`**, as in
+  `include url("https://config.example.com/llm.conf?token=...")`. The address is still printed when
+  something in the included file is refused, because it says which file to correct.
+- **JJWT advisory GHSA-j78m-9g88-c867: there is still no fixed version.** `modelrack4j-provider-glm`
+  `0.7.0` brings `jjwt-impl` `0.13.0`, as every release before it. Using the GLM provider does not expose
+  your application. The [`0.6.0` notes](#060--2026-12-23) say who is exposed, and what to do.
+
+### Documentation and examples
+
+- **[Testing your application](docs/manual/testing.md)**, a new page of the manual: how to test your
+  code without calling a paid service. It has a fake provider to copy, a check for the configuration
+  file you ship, a reload in a test, and a model that fails. The code comes from tests that run in
+  this project's build.
+- **The [catalogue](docs/manual/providers.md) says how to reach llama.cpp's server, LocalAI and
+  Xinference**, each tested with a chat call and a streaming call. Xinference is new there, and it asks
+  for a key by default.
+- **The README is shorter.** The sections that repeated the reference now have an example and a link to
+  it.
+
 ## [0.6.0] — 2026-12-23
 
 ### Added
@@ -154,7 +236,8 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   contained the whole text, including an `api-key` written in clear, and printing
   `registry.sources()` or a `ReloadFailure` prints the layers. It now prints the id and
   `text=***`. Versions `0.1.0` to `0.5.0` are affected. The library itself never logs this text;
-  if your application prints one of these objects, check its logs.
+  if your application prints one of these objects, check its logs. The security advisory is
+  [GHSA-5ch6-985w-ccvr](https://github.com/maxtrezzi/modelrack4j/security/advisories/GHSA-5ch6-985w-ccvr).
 - **JJWT advisory GHSA-j78m-9g88-c867 (CVE-2026-142242), and what it means for an application that
   uses the GLM provider.** A small compressed token can expand to hundreds of megabytes when it is
   read, and exhaust the memory. The advisory is rated High and covers every version of
@@ -572,7 +655,9 @@ will not be held back for a major bump until the API settles at `1.0.0`.
   `hashCode` are unchanged and still compare the key, so rotating a credential is still a
   configuration change that triggers a reload. If you need the value in your own logs, print
   the fields you want rather than the record
-  ([ADR-0047](docs/adr/0047-redact-the-credential-from-llmconfig-tostring.md)).
+  ([ADR-0047](docs/adr/0047-redact-the-credential-from-llmconfig-tostring.md)). The security
+  advisory, which covers this and a similar flaw fixed in `0.6.0`, is
+  [GHSA-5ch6-985w-ccvr](https://github.com/maxtrezzi/modelrack4j/security/advisories/GHSA-5ch6-985w-ccvr).
 
 ### Added
 
@@ -956,6 +1041,7 @@ than listed as one long **Added** block.
   version once and forever, so a tag written first would be a promise the publish might not
   keep (ADR-0045).
 -->
+[0.7.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.7.0
 [0.6.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.6.0
 [0.5.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.5.0
 [0.4.0]: https://github.com/maxtrezzi/modelrack4j/releases/tag/v0.4.0

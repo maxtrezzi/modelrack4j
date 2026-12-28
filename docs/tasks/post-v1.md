@@ -8477,7 +8477,8 @@ On 2026-12-23:
 
 ### P71 — 0.6.0: the pre-release check and the release
 
-**Status:** In progress — checked and versioned; not published · **Branch:** `release/0.6.0` · no ADR ·
+**Status:** Done — on Maven Central 2026-12-23 · **Branches:** `release/0.6.0`,
+`docs/0.6.0-on-central` · no ADR ·
 **Raised by:** the owner on 2026-12-23
 
 `0.6.0` carries P63 to P70. It is a minor and not `0.5.1` because it adds API (key rules, `find`,
@@ -8517,18 +8518,650 @@ On 2026-12-23, Temurin 25.0.3, Maven 3.9.16:
 having no tokens (P61). Since then no provider's `src/main`, no model name and no LangChain4j version
 has changed.
 
-#### Still to do
+#### Published
 
-1. Merge `release/0.6.0` into `dev`.
-2. `release/0.6.0-main` from `dev` with `git merge -s ours origin/main`, and its pull request to `main`,
-   squashed (ADR-0067).
-3. From `main`: the dry run, `build/check-release-bundle.sh`, then `mvn -Prelease clean deploy` with the
-   second signing key and without `-B`. The owner presses Publish.
-4. Check Maven Central, then the tag `v0.6.0` and the GitHub release, which carries the JJWT note
-   (ADR-0068).
-5. The six dependency snippets, the README's status line, the reference's current release and
-   `AGENTS.md`'s Project state move to `0.6.0`; the three "ahead of the release" boxes go away (P69).
-6. `dev` returns to a snapshot.
+The version commit is `e703018` on `dev` (#106). `release/0.6.0-main` was made from it with
+`git merge -s ours origin/main` (ADR-0067): `git diff origin/dev HEAD` was empty and
+`git merge-tree` reported no conflict. #107 squashed onto `main` as `aa49489`, with the six checks
+green and the same tree as `dev`.
 
-If the publish does not happen on 2026-12-23, the date moves first, in the CHANGELOG heading and in
-`project.build.outputTimestamp`: after the publish neither the jars nor their dates can change.
+**From `main` at `aa49489`**, with Maven 3.9.16, the second signing key and no `-B`:
+
+- the dry run, with both Central URLs at `127.0.0.1:1`, failed at the upload as intended.
+  `build/check-release-bundle.sh` passed, and all 30 signatures verified against the release key;
+- `mvn -Prelease clean deploy` uploaded deployment `cdfe0314-079b-4011-aa14-2e0e03fa2084`, whose 30
+  artifacts were the dry run's byte for byte. It reached `VALIDATED`, and the owner pressed Publish.
+
+**The Portal stayed in `Publishing` for more than an hour**, against about ten minutes for `0.3.0`,
+with no incident on its status page. `maven-metadata.xml` is dated 23:47:48 UTC on 2026-12-23. While
+waiting, `repo1.maven.org` serves a cached `404` for an address asked before; a query string on the
+URL avoids it.
+
+**Verified against Central** on 2026-12-24:
+
+- the POM of all nine published modules answers `200`, and `modelrack4j-examples` answers `404`;
+- the 30 artifacts carry a valid signature by the release key and match the release build byte for
+  byte;
+- a new application that imports `modelrack4j-bom` `0.6.0` and declares the six providers resolves
+  into an empty local repository, compiles, and builds one block for each provider.
+
+**After the publish:** the tag `v0.6.0` on `aa49489` and the GitHub release, marked latest, with the
+CHANGELOG's notes, the JJWT one included (ADR-0068). The six dependency snippets, the README's status
+line, the reference's current release and `AGENTS.md`'s Project state name `0.6.0`, and the three
+"ahead of the release" boxes are gone, as P69 asked. `dev` returns to a snapshot in its own pull
+request.
+
+**The credential in `toString()` has an advisory of this repository**, published on 2026-12-24:
+[GHSA-5ch6-985w-ccvr](https://github.com/maxtrezzi/modelrack4j/security/advisories/GHSA-5ch6-985w-ccvr),
+Medium 4.7, CWE-532, no CVE by the owner's choice. ADR-0068 does not apply, because the flaw is in
+this project's own code. Run against the jars on Central, one version at a time:
+
+| Version | `ConfigSource.of` layer | `registry.sources()` | `ReloadFailure` | `LlmConfig`, `LlmBundle` |
+|---|---|---|---|---|
+| `0.1.0` | prints the key | no such method | prints the key | print the key |
+| `0.2.0` to `0.5.0` | prints the key | prints the key | prints the key | hidden |
+| `0.6.0` | hidden | hidden | hidden | hidden |
+
+The last column in `0.1.0` is the flaw ADR-0047 fixed in `0.2.0`, which had a CHANGELOG entry and no
+advisory. It shows the resolved value, so there a key from an environment variable is printed too; the
+other columns show `${VAR}` as written. One advisory covers both flaws, since `0.6.0` fixes both.
+
+### P72 — Typesafe Config 1.4.10
+
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P74 and P75 ·
+**Raised by:** [P71](#p71--060-the-pre-release-check-and-the-release), which left it out of 0.6.0 on
+purpose; taken on by the owner on 2026-12-25 ·
+[ADR-0074](../adr/0074-report-a-refused-join-without-its-values.md)
+
+`1.4.10` came out on 2026-11-06 and is the latest on Central. The parent POM is on `1.4.9`. It is a
+patch release that changes what the parser accepts, so it can refuse a file an application uses today.
+
+#### What changes
+
+Both versions run on the same texts, on 2026-12-25:
+
+| Text | `1.4.9` | `1.4.10` |
+|---|---|---|
+| `a = {b=1} foo`, `a = [1,2] foo`, `a = [1,2]foo` | accepted, `foo` dropped in silence | refused |
+| `a = {b=1};` | accepted, `;` dropped in silence | refused |
+| `a = -.33` | the number `-0.33` | the string `"-.33"` |
+| `{b=1} {c=2}`, `[1] [2]`, a comment after `}` | accepted | accepted, same result |
+
+The four `.conf` files in this repository parse with both. Two more changes, read in the upstream pull
+requests and not run here: a `null` in one key's history no longer reaches another key through a
+substitution ([lightbend/config#864](https://github.com/lightbend/config/pull/864)), and
+`ConfigObject.values()` no longer drops equal values
+([lightbend/config#877](https://github.com/lightbend/config/pull/877)).
+
+#### What to do
+
+- Move `typesafe-config.version` in the parent POM and run the whole build.
+- **The refusal must reach the caller in this library's words.** Upstream throws
+  `ConfigException.WrongType`, at parse time or, for `[1] ${x}`, at resolve time. Check that both become
+  a `ConfigValidationException` that names the layer, at `build()`, `reload()` and `store()`, and that a
+  rejected reload keeps the old snapshot. Add the tests that are missing.
+- **Read #864 against what this library does with `null`**: `llm = null` and `llm.<name> = null`
+  (ADR-0058), a custom property a higher layer clears (ADR-0055), and `ConfigLoader.Merged.written`,
+  which key rules use to say where a key is set (ADR-0069).
+- Check that `IncludeDetector` still sees every form of `include`: it depends on the parser's hooks.
+- Check that `temperature = -.33` still loads: `getDouble` converts the string.
+- Re-measure core's `compile` scope and run `build/osv-scan.sh`, as on every bump.
+
+The CHANGELOG entry goes under *Changed*, with the text that is now refused and how to correct it: a
+file with a stray `;` after a block loads today and will stop the application at its next start.
+
+#### What was found
+
+On 2026-12-25, through the registry and not only through the parser: the same 18 texts, and six layered
+cases, with each version of the jar.
+
+- **The refusal printed the whole block, API key included**, in the exception and in the `WARN` line of a
+  rejected reload. This was not in the list above and is the main result of the item: ADR-0074. The
+  message is now this library's own, with the file and the line and no value, and the exception has no
+  cause.
+- **The refusal arrives as it should**: a `ConfigValidationException` at `build()`, `reload()` and
+  `store()`, while parsing and while resolving. The snapshot stays, the failure listener is called once,
+  and `store()` leaves the file alone.
+- **`a = {b=1};` in the table above is right only with the `=`.** `SL { ... };` was already refused by
+  `1.4.9`. The CHANGELOG says so.
+- **`temperature = -.33` still becomes the number `-0.33`**, and this library then refuses it, because it
+  is below `0.0`. The change is visible in `custom-properties`, where a number becomes a string.
+- **[#864](https://github.com/lightbend/config/pull/864) fixes a case here.** `base = null`, then
+  `base { ... }`, then `SL = ${base}` failed for a missing `timeout`: the copy carried "take nothing from
+  below", so the library's defaults did not reach it. It also changes what a copied block merges with.
+- **The same failure without a substitution is still there, and is a question for the owner:**
+  [D11](open-decisions.md#d11--a-block-that-was-null-before).
+- `null` refusals (ADR-0058), cleared custom properties (ADR-0055) and the place a key rule prints
+  (ADR-0069) give the same answers with both versions.
+- `IncludeDetector` answers the same for all the forms of `include`. It differs on a text that `1.4.10`
+  refuses before it reaches the `include`, which `store()` refuses anyway.
+
+#### Verified
+
+On 2026-12-25, in a cloud container (OpenJDK 21.0.13, Maven 3.9.11):
+
+- `RefusedConcatenationTest`, 12 tests. Without the change in `ConfigLoader`, 10 fail; with `1.4.9`, 6.
+- PIT on `ConfigLoader`: 13 mutants, all killed.
+- Core's `compile` scope: the only line that changes is `config` itself.
+- `build/osv-scan.sh` **did not run**: `api.osv.dev` is not reachable from that container. The
+  `known vulnerabilities` check of the pull request is the one that answers.
+
+### P73 — A fixed jjwt-impl, by 2027-01-31
+
+**Status:** Blocked — on a fixed release of `jjwt` upstream; the date holds either way · target 0.7.0 ·
+**Raised by:** [P70](#p70--an-advisory-against-jjwt-impl-with-no-fixed-version); taken on by the owner on
+2026-12-25
+
+`osv-scanner.toml` ignores GHSA-j78m-9g88-c867 until 2027-01-31. After that date the
+`known vulnerabilities` check fails on every pull request, so this item has a deadline that does not
+depend on when 0.7.0 ships.
+
+**Looked at on 2026-12-25: nothing to move to.** `0.13.0` is still the latest `jjwt-impl` on Central and
+`1.25.0-beta35` the latest Zhipu client. Two fixes are proposed,
+[jwtk/jjwt#1093](https://github.com/jwtk/jjwt/pull/1093) and
+[jwtk/jjwt#1096](https://github.com/jwtk/jjwt/pull/1096); no maintainer has answered on either, and the
+`0.14.0` milestone has no due date. `0.12.6` and `0.12.7` came out almost fourteen months apart.
+
+#### What to do
+
+Look again around 2027-01-20.
+
+- **If a fixed version is on Central**: manage it in the parent POM's `dependencyManagement`, as ADR-0065
+  did for Jackson, for `jjwt-api`, `jjwt-impl` and `jjwt-jackson` together, because the client depends on
+  the `jjwt` artifact that brings all three. The entry reaches applications through `modelrack4j-bom`.
+  Check that the GLM client still signs a token with it, delete the entry in `osv-scanner.toml`, and
+  name the fixed version in the CHANGELOG.
+- **If there is none**: read the advisory again, confirm that the client still names no parser, and move
+  `ignoreUntil` forward by a few months. Do it before 2027-01-31.
+
+### P74 — A guide to testing an application without a provider
+
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P72 and P75 ·
+**Raised by:** the documentation review in [P69](#p69--review-after-the-refactorings); taken on by the
+owner on 2026-12-25
+
+No page says how to test an application that uses this library without calling a paid API. A search of the
+README, the manual and `CONTRIBUTING.md` for the subject finds nothing. This project's own answer,
+`FakeProviderFactory`, is in core's test sources and is not published.
+
+#### What an application can use today
+
+- **A `ProviderFactory` of its own in its test sources**, with a `META-INF/services` entry. The registry
+  finds it with `ServiceLoader`, so a test configuration says `provider = fake` and everything else runs
+  for real: layers, key rules, reload, `store()`. This is what core's tests do.
+- **An `LlmBundle` built by hand.** It is a public record, and `LlmConfig.builder()` gives its first
+  component. Enough for a class that takes a bundle and not the registry, since `LlmRegistry` is final.
+- **A local HTTP server behind `base-url`**, for the request itself. The provider tests here do it with a
+  local port.
+- **Ollama**, for a real answer at no cost.
+
+#### What to do
+
+A page in `docs/manual/`, linked from its index, the README and the reference. It opens with which of the
+four to choose, then one complete example for each of the first two. **The examples must compile and run
+in the build**, in `modelrack4j-examples`, so that they do not go stale. Cover a reload in a test: wait
+for the `onReload` callback and not for `get()`, because the swap comes first.
+
+#### Open for the owner
+
+Whether to publish the fake provider as a module, for example `modelrack4j-test`. It would save each
+application about one class, and it is one more artifact that can never be withdrawn. The guide comes
+first, and shows whether the module is needed.
+
+#### What was done
+
+[`docs/manual/testing.md`](../manual/testing.md), linked from the manual's index, the reference, the
+tutorial and the README. `SupportDesk`, `FakeProvider`, `SupportDeskTest` and `support.conf`, in the test
+sources of `modelrack4j-examples`, hold its code, and `TestingGuideTest` fails when the page and the
+sources differ. It was checked by changing one Java line and one HOCON line of the page.
+
+- **There is a fifth way, and it comes first on the page**: the file the application ships, with a layer
+  of placeholder keys above it. It builds the real model objects and sends nothing, which is what
+  `CatalogTest` already does for `catalog.conf`. It finds a misspelled key, a missing provider module and
+  a capability the provider does not have.
+- **For a reload, the page says to call `reload()`**, which returns when the reload is finished. The
+  callback matters only in a test of the watcher.
+- **The class under test takes `Function<String, LlmBundle<Void>>`**, given as `registry::get`, because
+  the registry is final. A bundle in the constructor would be the caching trap of ADR-0009.
+
+**On the module, the guide says no.** The fake is one class with 11 methods of the provider interface.
+Five of them say only what it does not have, and those are the ones an application changes to match its
+own file. A published fake would need an option for each. The question stays with the owner.
+
+### P75 — A shorter README
+
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P72 and P74 ·
+**Raised by:** the documentation review in [P69](#p69--review-after-the-refactorings); taken on by the
+owner on 2026-12-25
+
+The README answers *"What is this, do I need it, and how do I start?"*, in the words of the manual's
+index. It has 7,543 words by `wc -w`, and about half of it is a second reference.
+
+Measured on 2026-12-25, in words, code included, without the Markdown signs. *Repeated* is the share in
+runs of eight or more words that the manual also has:
+
+| Part | Words | Repeated |
+|---|---|---|
+| The opening, *Why*, *Should you use this?*, *Quick start*, *Do not cache the bundle*, *Documentation* | 3,065 | 0–16% each |
+| *Configuration reference*, *Hot reload*, *Providers*, *Memory*, *Listeners on the models* | 3,776 | 23–49% each |
+| *What you still write yourself*, *Out of scope*, *Building from source*, *License* | 561 | 0–45% each |
+
+Over the whole file it is 20%. The figure depends on the length of the run: 27% at six words, 13% at
+twelve.
+
+#### What to do
+
+- Keep the first row and the last one. Reduce each section of the middle row to a few lines and a link to
+  the reference.
+- **Before a passage goes, find its content in the reference; if it is not there, move it.** Up to 77% of
+  a section in the middle row is not a copy, so this is the work, and the cut is the easy half.
+- **The warning about caching a bundle stays where it is and as visible as it is** (ADR-0009).
+- Keep the headings other pages link to: *Why*, *Runnable examples*, *Out of scope*, *What you still
+  write yourself*. `build/check-docs.py` finds a broken link between Markdown files.
+
+#### Open for the owner
+
+How short. The parts to keep already add up to about 3,600 words.
+
+#### What was done
+
+From 7,543 words to 4,737 by `wc -w` in a UTF-8 locale; the same command in the `C` locale gave 7,412
+for the old file. The owner's one instruction, on 2026-12-25, was that the README stays the most
+attractive page.
+
+| Part | Before | After |
+|---|---|---|
+| *Configuration reference*, now *Configuration* | 1,661 | 684 |
+| *Hot reload* | 1,047 | 260 |
+| *Providers*, *Memory* and *Listeners on the models* | 1,242 | 354, with *Memory* moved under *Configuration* |
+| *Quick start* | 1,319 | 1,101 |
+
+- **The opening, *Why*, *Should you use this?*, the examples table and the caching warning are as they
+  were**, except for one sentence of the opening: it said the quick start has the full schema, which it
+  never had.
+- **Each section of the middle keeps its code and loses its explanation.** One block with every key,
+  commented, replaces the table of keys. Two of the sixteen keys are not in it, and the text says so.
+- **The type parameter was explained twice, with the same code.** It is explained once now, in *Values of
+  your own*, and the quick start has two lines.
+- **Two things were only in the README and moved to the reference**: that editing a `description` alone
+  rebuilds its bundle (ADR-0032), and why the `@JsonProperty` names are needed. The rest was compared
+  section by section with the reference and was there already.
+- **The watcher's latency is no longer in the README.** The reference has the figures and the machine.
+
+**Verified:** each of the 8 HOCON blocks builds a registry, with placeholder keys. `local.conf` over the
+block with every key, as *Layers* shows them, builds with no `ANTHROPIC_API_KEY` in the environment. The
+Java of the rewritten sections compiles with `javac --release 17`. `build/check-docs.py` finds no broken
+link.
+
+### P76 — More services in the catalogue, and more of them tested
+
+**Status:** In progress — llama.cpp, LocalAI and Xinference done on 2026-12-25; Cohere, Qwen and
+OpenRouter wait for a key, LM Studio for the owner's machine · the three are in 0.7.0, and the rest has
+no target release since 2026-12-28 (P81) · **Branch:**
+`claude/wonderful-cray-vll0ef`, shared with P72, P74 and P75 · **Raised by:** the owner on 2026-12-25
+
+[The catalogue](../manual/providers.md) (P57) has fifteen rows: six **Module**, three **Tested** and six
+**Declared**. This item adds three services, Cohere, Xinference and Qwen, and tests four that are
+already there: OpenRouter, llama.cpp's server, LM Studio and LocalAI. All of them go through
+`provider = openai` and a `base-url`.
+
+**Groq is out for good**, by the owner's ruling of 2026-12-25: it is not tested here, and is not to be
+proposed again. This item does not touch the row it already has.
+
+#### Where to start
+
+Read on 2026-12-25. **These are not verified values.** The llama.cpp and LocalAI ones come from their
+READMEs, the others from the results of a web search, without opening the vendor's page. Each value is
+read again from the vendor's own page on the day its row is written, as P57 did.
+
+| Service | `base-url` to check | `api-key` | To know before the calls |
+|---|---|---|---|
+| Cohere | `https://api.cohere.ai/compatibility/v1` | required | a trial key has a monthly limit and is not for commercial use |
+| Xinference | `http://localhost:9997/v1` | leave it out | `model-name` is the UID of the model that was launched |
+| Qwen (Alibaba Cloud Model Studio) | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | required | the address and the key depend on the region, and some pages give one address per workspace |
+| OpenRouter | already in its row | required | the `:free` models have a limit per minute and one per day |
+| llama.cpp's `llama-server` | `http://localhost:9931/v1` | leave it out | `9931` is the default port; its Docker examples set `8080` |
+| LM Studio | `http://localhost:1234/v1` | leave it out | |
+| LocalAI | `http://localhost:8080/v1` | leave it out | the README gives the port, not the path |
+
+#### What the two calls send
+
+Measured on 2026-12-25 with `0.6.0` from Central and a local HTTP server that prints what it receives:
+
+- both calls are `POST <base-url>/chat/completions`;
+- without an `api-key` there is no `Authorization` header;
+- the chat call sends `model`, `messages`, `stream: false`, and `temperature` when the block sets it;
+- **the streaming call also sends `stream_options: { include_usage: true }`.** A server that refuses a
+  field it does not know can answer the first call and refuse the second. Cohere's page has to be read
+  for this one: the search did not settle it.
+
+#### What to do
+
+- Give llama.cpp, LM Studio and LocalAI a row each. vLLM keeps a **Declared** row of its own.
+- For each service, one chat call and one streaming call through a registry, by hand, with a small
+  model. The row becomes **Tested** with the date, and the page names the version of a local server and
+  the model used. A service whose calls were not made is **Declared**.
+- One block per row in `catalog.conf` and on the page, and its name in `CatalogTest`, which compares the
+  two. `LOCAL-SERVER` stays, for a server with no row.
+- If a call fails, write down the answer of the server: it is what P77 and P78 need.
+- Find the sentences that list the services: the README, the reference, the manual's index, the tutorial
+  and `local-models.conf`.
+
+Nothing here changes a published artifact, and none of the calls goes in CI.
+
+#### Open for the owner
+
+For which of Cohere, Qwen and OpenRouter there is a key, and whether LM Studio can run on the owner's
+machine. It is a desktop application, and the site it is installed from cannot be reached from the cloud
+session that did the rest.
+
+#### What was found
+
+Three servers ran in a cloud container on 2026-12-25, with SmolLM2 360M Instruct from Docker Hub
+(`ai/smollm2`), and a registry made the calls through `provider = openai`:
+
+| Server | Chat and streaming | Moderation, first call |
+|---|---|---|
+| llama.cpp build 13636, from conda-forge | both answered, with no key | `ModelNotFoundException`, 404 |
+| LocalAI 5.3.1, its Docker image and its `cpu-llama-cpp` backend | both answered, with no key | `ModelNotFoundException`, 404 |
+| Xinference 5.1.0, from PyPI, with its llama.cpp engine | both refused without a key, and both answered with one | `InvalidRequestException`, *Method Not Allowed* |
+
+- **The table above was wrong about Xinference's key.** Authentication is on by default, and
+  `XINFERENCE_AUTH_ADVANCED=false` turns it off; both calls answered that way too.
+- **All three accept `stream_options`** in the streaming call.
+- **llama.cpp does not check `model-name`** with one model loaded: a name that does not exist answered.
+
+The page now has eighteen rows: six **Module**, six **Tested** and six **Declared**.
+
+### P77 — Cohere: a row or a module
+
+**Status:** Blocked — on [P76](#p76--more-services-in-the-catalogue-and-more-of-them-tested), whose two
+calls say whether `provider = openai` is enough · no target release since 2026-12-28 (P81) · **Raised by:** the owner on 2026-12-25
+
+LangChain4j has a module, `langchain4j-community-cohere`, on the beta line. Cohere also documents an
+address that speaks the OpenAI protocol. ADR-0062 refused a module for LocalAI because
+`provider = openai` was the same client on the stable line. Here the client is a different one, so the
+question is open.
+
+#### What was read
+
+From the sources and the POM of `1.25.0-beta35`:
+
+- **It is light**: `langchain4j-core` and `langchain4j-http-client-jdk`. In a project with only this
+  dependency and the two BOMs, `dependencyConvergence` passes.
+- **The chat and streaming builders take what a factory here sets**: `apiKey`, `baseUrl`, `modelName`,
+  `temperature`, `timeout`, `logRequests`, `logResponses` and `listeners`.
+- **There is a token estimator, and it calls the service**, so it would be `REMOTE` and opt-in
+  (ADR-0027). There is no moderation model.
+- **The two default addresses differ**: `https://api.cohere.com/v2/` for chat and streaming,
+  `https://api.cohere.com/v1` for the estimator. A block has one `base-url`, and ADR-0062 point 5 sends it
+  to every builder, so with a `base-url` that ends in `/v2` the estimator would call `/v2/tokenize`.
+
+#### What a module would add
+
+With the keys the schema has today, two things. `token-window` memory would work, with a billed call to
+count. And `moderation { enabled = true }` would be refused when the file loads, where the `openai` route
+accepts it and fails at the first call. Cohere's own settings, such as the safety mode, have no key here
+(ADR-0030).
+
+#### How to close it
+
+- **If both calls of P76 answer**, the row is enough, and the owner decides whether the two things above
+  are worth one more artifact, which can never be withdrawn.
+- **If one of them fails for a reason that Cohere's own client avoids**, the module has its reason.
+- A module needs an ADR for the address of the estimator, and the same work as Mistral's (P56).
+
+### P78 — Xinference: a row or a module
+
+**Status:** Done — a row and no module, 2026-12-25 · target 0.7.0 · **Raised by:** the owner on
+2026-12-25
+
+**Both calls of [P76](#p76--more-services-in-the-catalogue-and-more-of-them-tested) answered through
+`provider = openai`**, so this closes with the row, as *How to close it* says.
+
+Xinference serves models on the user's own machine. LangChain4j has a module for it,
+`langchain4j-community-xinference`, on the beta line. **What was read points to a row and no module.**
+
+#### What was read
+
+From the sources and the POM of `1.25.0-beta35`:
+
+- **It speaks the protocol `provider = openai` already speaks.** `XinferenceApi` posts to
+  `v1/chat/completions`. This is close to the case of LocalAI in ADR-0062, which refused the module.
+- **It does not pass this build's rules as it is.** In a project with only this dependency and the two
+  BOMs, `dependencyConvergence` fails twice: `okhttp` `3.14.9` against `4.12.1`, and `jackson-databind`
+  `2.19.0` against `2.23.0`. Exclusions would be needed, as for GLM.
+- **It brings Retrofit, OkHttp, Okio and the Kotlin standard library** to an application that has none of
+  them. They have not been checked against the OSV database.
+- There is no moderation model and no token estimator.
+- Its `baseUrl` is written without `/v1`, because the client adds it. Through `openai` it is written with
+  it.
+
+#### What a module would add
+
+With the keys the schema has today, one thing: `moderation { enabled = true }` would be refused when the
+file loads, and not at the first call.
+
+#### How to close it
+
+- **If both calls of P76 answer**, close this item with the row and no module.
+- **If one of them fails for a reason that Xinference's own client avoids**, run `build/osv-scan.sh` with
+  the module first, and take the result to the owner.
+
+### P79 — The parser's refusals, in this library's words
+
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P80 because the
+owner asked for one pull request · **Raised by:** the owner on 2026-12-25, after P72 ·
+[ADR-0075](../adr/0075-say-what-the-parser-refused-in-our-own-words.md)
+
+ADR-0074 covered one message of Typesafe Config and promised nothing about the others. The question was
+whether to cover them one at a time or with one rule.
+
+#### What was found
+
+47 texts, 45 of them with a mistake in the syntax or in a substitution, were given to
+`LlmRegistry.builder().build()` with Typesafe Config `1.4.10`, on 2026-12-25.
+
+- **The parser quotes the text in many of its messages**: after a key, after a block, in JSON, in a path, in
+  an `include`. So one rule: `ParserRefusal` never passes a message on. Fixed words of the message select
+  one of this library's sentences, and a message it does not know gets a general one.
+- **Some of the parser's messages are hard to read anyway.** For a quote that is not closed, it writes the
+  same explanation twice in one message.
+- **The line can be the one after the mistake.** For a missing `=` the parser goes on to the next line
+  before it stops, so the sentence says "or just above it".
+- **A name inside `${ }` is still printed** when it cannot be resolved. The reader needs it.
+- **The example in the reference had a shorter path than the real message**, since P72. It is now the
+  output of a run.
+- **Not changed here:** a `.properties` layer with a wrong `\u` escape throws the JDK's
+  `IllegalArgumentException` from `build()`, and not a `ConfigValidationException`. Its message holds no
+  text of the file.
+
+#### Verified
+
+On 2026-12-25, in a cloud container (OpenJDK 21.0.13, Maven 3.9.11):
+
+- `ParserRefusalTest`, 31 tests: each sentence, a cycle of includes from a layer that is not a file, and the
+  log line of a rejected reload.
+- PIT on `ParserRefusal` and `ConfigLoader`: 21 mutants, all killed.
+
+### P80 — A block that follows a `null`
+
+**Status:** Done — target 0.7.0 · **Branch:** `claude/wonderful-cray-vll0ef`, shared with P79 · **Raised
+by:** P72, as [D11](open-decisions.md#d11--a-block-that-was-null-before), which the owner settled on
+2026-12-25 · [ADR-0076](../adr/0076-a-block-after-a-null-starts-from-nothing.md)
+
+`llm.SL = null` and then a whole `llm.SL { ... }` is accepted, in one file or in two layers. The block has the
+keys written after the `null` and the library's defaults.
+
+#### What was found
+
+- **Copying the keys needs a plain map.** `ConfigValueFactory.fromMap` returns a `ConfigObject` as it is, mark
+  included, so the first version of the change did nothing. The test found it.
+- **The origin has to be put back.** Without it, a message about a missing key does not name the file and the
+  line of the block.
+
+#### Verified
+
+Two tests in `LayeredResolutionTest`: three layers and one file with both lines give the same configuration,
+with no key from below the `null` and with the default `timeout`; and a block that is not complete is refused
+with its file and line.
+
+### P81 — The parser's messages, as a security note
+
+**Status:** Done — target 0.7.0 · **Branch:** `task/p81-security-note-for-0.7.0` · **Raised by:** a review of
+[P72](#p72--typesafe-config-1410) and [P79](#p79--the-parsers-refusals-in-this-librarys-words) on
+2026-12-28; taken on by the owner the same day
+
+P79 stopped the parser's messages from repeating the text of a file. The CHANGELOG described that as a
+message that changes, and did not say that the published versions print a key. The owner also moved what is
+left of P76, and P77, out of 0.7.0, because they wait for keys that are not there.
+
+#### What was found
+
+Run on 2026-12-28 with the jars from Maven Central and a false key.
+
+- **All six published versions print the key** for `api-key "sk-..."`, without the `=`: in the message and
+  in its cause.
+- **All six also log it by themselves.** With `watch(true)`, the `WARN` line of a refused reload has it. The
+  message of `reload()` and the `cause()` of a `ReloadFailure` have it too, and so does the message of
+  `store()`, tried on `0.6.0`.
+- **A key from an environment variable can be printed as well.** On `0.6.0`, seven of ten texts did it, all
+  while substitutions were resolved: `api-key = ${VAR} []`, for example, or another `${VAR}` beside the
+  block that holds the key.
+- **One wrong character is enough on `0.6.0` and not on `dev`.** Every text one character away from three
+  sample files, 14,102 in all, went through `build()`: the key was printed for 464 of them on `0.6.0`, and
+  for none on `dev` at `a96196c`.
+- **Two mistakes on one line can still print it.** `api-key "sk-..." model-name = m` parses, as one long
+  key name, and the message about an unknown key prints that name. The message about an unknown provider
+  does the same with `provider = openai api-key "sk-..."`. ADR-0075 leaves the messages about parsed text
+  as they are, and the CHANGELOG says so.
+- **Two published texts are wrong about this.** The `0.6.0` notes say that the library never logs the text
+  of a layer. GHSA-5ch6-985w-ccvr advises printing `failure.cause()` in place of the `ReloadFailure`, and
+  up to `0.6.0` that can print the key.
+
+#### What was done
+
+A *Security* section in the CHANGELOG, which also corrects the `0.6.0` sentence. No code changed.
+
+#### Left for the release
+
+The owner publishes the advisory once 0.7.0 is on Central, because it names a fixed version, and corrects
+the workaround in GHSA-5ch6-985w-ccvr. Then the *Security* section gets the link.
+
+### P82 — LangChain4j 1.25.1
+
+**Status:** Blocked — on `langchain4j-community-bom` `1.25.1-beta35`, which was not on Central on
+2026-12-28 · 0.7.0 does not wait for it · **Raised by:** the owner's go-ahead for P81 on 2026-12-28
+
+`1.25.1` came out on 2026-12-28. ADR-0022 moves both BOMs together, always, and the community one is still at
+`1.25.0-beta35`. For `1.24.1`, it came out seven days after the other.
+
+#### What was read
+
+From the release notes and the comparison of the two tags, on 2026-12-28:
+
+- **No main source changes in the five stable provider modules used here.** In what they share, the JDK
+  HTTP client gets a `followRedirects` option, and keeps its own default when nobody sets it.
+- **What reaches an application is in `AiServices`**: `TokenStream.cancel()`, and fixes to the loop that
+  runs tools.
+- The breaking changes are in MCP, document parsers and embedding stores, and none of those is in this
+  project's tree.
+
+#### Already measured
+
+On 2026-12-28, in a copy of `dev` at `a96196c` with only `langchain4j.version` changed: `mvn verify` passes
+with 577 tests, `DependencyConvergence` included, and core's `compile` scope differs only in the version of
+the two LangChain4j artifacts. The community BOM stayed at `1.25.0-beta35` there, which is the mix that
+ADR-0022 forbids in a commit.
+
+#### What to do
+
+When the community BOM is on Central: move both properties, check SLF4J, Jackson and `jspecify` as
+[P61](#p61--langchain4j-1250-which-fixes-ghsa-3465-jj5v-v897) did, and find the sentences that name
+`1.25.0`.
+
+### P83 — An external review before 0.7.0
+
+**Status:** Done — target 0.7.0 · **Branch:** `task/p83-review-before-0.7.0` · **Raised by:** the owner, who had
+another tool review `v0.6.0..dev` on 2026-12-28
+
+The review found nothing that blocks the release. Each point was run against `dev` at `89370c8` before anything
+was changed.
+
+#### What was found
+
+- **A defect the review did not name, met while checking its point about `include url(...)`.** When the server
+  of an included address does not answer, or answers 401, the parser says *"Cannot load config from URL"*.
+  `ParserRefusal` had no sentence for it, so the reader was told that the text could not be read. `0.6.0` gave
+  the right reason. The message now says that the address cannot be loaded.
+- **The address of an include can hold a secret, and it is printed**: see
+  [P84](#p84--secrets-in-the-address-of-an-include-url).
+- **`api-key` was "optional" for `openai` in two tables**, and it is required without a `base-url`. The text
+  around the tables said so already.
+- **A cycle of `${ }` needs no sentence of its own.** The review expected `ConfigException.BadValue`. The five
+  cycles tried that cannot be resolved give `UnresolvedSubstitution`, whose message names the cycle.
+- **`describe()` needs no guard on `substring`.** In `1.4.10`, every constructor of `ConfigException` that takes
+  an origin starts the message with it.
+- **A value in the wrong field is printed**, for example `timeout = "sk-..."`. ADR-0075 decided that.
+
+#### Verified
+
+A test with a server that answers 403, and with the same address once the server is closed. It failed before the
+change.
+
+### P84 — Secrets in the address of an include url
+
+**Status:** Not started — no target release · **Raised by:** [P83](#p83--an-external-review-before-070)
+
+`include url("https://host/llm.conf?token=...")` works, and the address is part of the origin of every value read
+from it. So it is printed wherever this library prints an origin.
+
+#### What was found
+
+Run on 2026-12-28 with a local server, on `0.6.0` and on `dev`. Both print the address for a syntax mistake in
+the included file, for an unknown key, for a bad value, and for an `include required(url(...))` that is not there.
+`0.6.0` also prints it when the server does not answer; `dev` does not.
+
+**`user:password@` in the address does not work anyway**: Java sent no `Authorization` header. The query is the
+form that matters, and `LlmConfig.withoutUserInfo` does not hide it.
+
+#### What to do
+
+- Hide the query and the user of an address in one place, and use it wherever an origin is printed:
+  `ParserRefusal`, `BlockReader`, `LlmConfig`, `KeyPolicy` and `SnapshotLoader` all do.
+- The parser's own messages about a value that was read start with the origin too, and are passed on.
+- The reader still has to know which file to correct, so the host and the path stay.
+
+### P85 — 0.7.0: the pre-release check and the release
+
+**Status:** In progress — the check is done, the publish is left · **Branch:** `release/0.7.0` · no ADR ·
+**Raised by:** the owner on 2026-12-28
+
+`0.7.0` carries P72, P74, P75, P78 to P81, P83, and the part of P76 that is done. It is a minor and not `0.6.1`
+because Typesafe Config `1.4.10` refuses files that load with `0.6.0`, and because `getCause()` is now `null` for
+a file that cannot be parsed. The CHANGELOG has the migration for both.
+
+#### Verified
+
+On 2026-12-28, Temurin 25.0.3, on copies of the tree at `0.7.0`:
+
+- `mvn -Prelease -Dgpg.skip=true clean verify` with Maven 3.9.16: BUILD SUCCESS, **578 tests**, no warning. The
+  eight modules with code have their jar, sources and Javadoc, every entry of the eight jars is dated
+  `2026-12-28 00:00`, `NOTICE` is in each, and the `META-INF/services` entry is in the six providers.
+- **The public API of core has not changed**: `javap -public` over the published `0.6.0` jar and this build
+  differs only in `ParserRefusal`, which is not public.
+- **The six provider jars of `0.6.0`, from Central, work with this core**: one block each, with streaming, and
+  with moderation on for OpenAI and Mistral.
+- `mvn -Pintegration verify`: OpenAI, Anthropic, Gemini, Ollama and Mistral answered, chat and streaming. **GLM did
+  not**: its account has no credit, as in P61, and the service said so.
+- **Gemini was slow and not always there**: 178 s for the run that passed, and a 503, *"high demand"*, on a second
+  one. Three calls with `curl`, without this library, took 21 s, 50 s and more than 60 s.
+- `run-atomic.sh`, `run-database.sh`, `run-properties.sh` and `run-rules.sh`: exit 0.
+- `build/osv-scan.sh`: exit 0, 36 packages, the recorded JJWT finding filtered. `python3 build/check-docs.py`: no
+  problems.
+
+#### Left
+
+The pull request to `main`, the signed deploy, the check against Central, the version in the dependency snippets
+and status lines, the tag and the GitHub release. Then the advisory of
+[P81](#p81--the-parsers-messages-as-a-security-note), and the correction of GHSA-5ch6-985w-ccvr.

@@ -3,24 +3,6 @@
 What every key means, what every method promises, and what the library does when things go
 wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come back to.
 
-> **Parts of this page are ahead of the release.** [Key rules](#key-rules) — `KeyPolicy`,
-> `policyEffects()` and the `KeyRules` example — and the `0.6.0` API additions (`find()`,
-> `LlmRegistry.contains()`, varargs `configFiles(...)` / `sources(...)`,
-> `withoutCustomPropertiesHandler()`, `ListenerRegistration`, `LlmConfig.builder()` /
-> `toBuilder()`, and `ModelrackException`) arrive in `0.6.0`, which is not published yet. They
-> are not in `0.5.0`.
->
-> Some behaviour described here is new in `0.6.0` too. The four differences that matter most:
->
-> - **`0.5.0` prints the whole text of a `ConfigSource.of(id, text)` layer**, credentials
->   included, when you print the source or a `ReloadFailure`. `0.6.0` hides it.
-> - In `0.5.0` a watched directory that is renamed away and replaced ends hot reload, with nothing
->   in the log, and so does an interrupt of the watcher's thread.
-> - `0.5.0` reports a misspelled key only after some other mistakes in the block are corrected.
-> - `0.5.0` accepts HOCON text for an `app.json` or an `app.properties` in `store()`.
->
-> The [CHANGELOG](../../CHANGELOG.md) has the full list, under *0.6.0*.
-
 **Contents**
 
 | | |
@@ -43,6 +25,7 @@ wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come bac
 | [Providers](#providers) | the capability matrix, local models through Ollama or any OpenAI-compatible server, and adding your own |
 | [Threading and lifecycle](#threading-and-lifecycle) | threads, closing, in-flight requests |
 | [What you still write yourself](#what-you-still-write-yourself) | `AiServices`, tools and RAG on top of a bundle |
+| [Testing your application](testing.md) | a page of its own: a fake provider, a bundle built by hand, a reload in a test |
 | [Out of scope](#out-of-scope) | what this will never do |
 | [Troubleshooting](#troubleshooting) | symptom, cause, fix |
 | [Versioning](#versioning) | what 0.x means here |
@@ -66,7 +49,7 @@ wrong. [Part 1](part-1-tutorial.md) is the way in; this is the page you come bac
 
 **Java 17 or newer.** Built and tested on 17, 21 and 25.
 
-**On Maven Central** since `0.1.0`; the current release is `0.5.0`. Import the BOM once, then
+**On Maven Central** since `0.1.0`; the current release is `0.6.0`. Import the BOM once, then
 declare artifacts without versions:
 
 ```xml
@@ -75,7 +58,7 @@ declare artifacts without versions:
     <dependency>
       <groupId>io.github.maxtrezzi</groupId>
       <artifactId>modelrack4j-bom</artifactId>
-      <version>0.5.0</version>
+      <version>0.6.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -280,12 +263,41 @@ reported as a misspelling. What it does **not** do is remove a whole configurati
 `llm.SL = null` is refused, and says so — see
 [Missing and malformed files](#missing-and-malformed-files).
 
+To write a configuration **again from nothing**, put the `null` before a whole block. No key of the
+lower layers is left, so the block has to be complete:
+
+```hocon
+llm.SL = null
+llm.SL { provider = openai, api-key = ${OPENAI_API_KEY}, model-name = "gpt-6.1-terra" }
+```
+
+This is useful to change the provider of a block, when a `base-url` or a `temperature` from the layer
+below would not fit the new one. The defaults of the table above still apply. `0.6.0` and earlier
+refused it, with a message about a missing `timeout`.
+
 ### Missing and malformed files
 
 A layer that does not exist, or cannot be read, is a `ConfigAccessException` naming the path.
 A layer that is there but malformed is a `ConfigValidationException`. The two are separate
 types because the answer is different: the first has to be retried or fixed on the machine,
 the second has to be corrected in the text.
+
+**A mistake in the syntax is reported with the file, the line and the kind of mistake, and without the
+text.** Here line 3 has no `=`:
+
+```
+Configuration source /etc/myapp/prod.conf could not be parsed: /etc/myapp/prod.conf: 3: a key
+has no '=' or ':' after it, on this line or just above it. A value that continues on a second
+line gives the same error. The text is not shown, because it can contain an API key.
+```
+
+The line is where the reading stopped, so the mistake is there or a little above. The exception has no
+cause. The same is true for a rejected reload and its log line.
+
+**Nothing may stand beside a block or a list.** A `;` or a word after the closing bracket, as in
+`SL = { ... };`, is refused. The message says "a { } block or [ ] list that starts here cannot be
+joined to the value next to it", and there the line is the one where the block starts. A comma or a
+comment after the bracket is fine. `0.6.0` and earlier dropped the extra text in silence.
 
 There is no "skip what is missing" mode. The reason: an operator expects every listed file to
 be read, and a file that was silently skipped is a worse outcome than a start that fails
@@ -425,6 +437,9 @@ LlmRegistry<SupportProps> registry = LlmRegistry.builder()
 
 SupportProps props = registry.get("SUPPORT").customProperties();
 ```
+
+The names in `@JsonProperty` are needed because the key is `prompt-id` and the component is
+`promptId`. A mapper set to `PropertyNamingStrategies.KEBAB_CASE` does the same for a whole class.
 
 The handler is the reason to use this rather than a configuration file of your own. **Parsing
 is validation**: if your handler cannot produce its object it throws, and the configuration is
@@ -1063,7 +1078,9 @@ cases apart. `baseUrl` is printed, with one part hidden: in an address such as
 printed as `***`.
 
 Value equality on `LlmConfig`, together with `LlmBundle.policyEffects()`, is how a reload decides
-what changed. Every component participates, including `description`.
+what changed. Every component participates, including `description`: editing only that rebuilds the
+one bundle it belongs to
+([ADR-0032](../adr/0032-description-is-part-of-the-config-record.md)).
 
 ### Exceptions
 
@@ -1313,7 +1330,7 @@ and how sure each row is.
 
 | Module | `provider =` | Chat | Streaming | Moderation | Token estimation | `api-key` | `base-url` |
 |---|---|---|---|---|---|---|---|
-| `modelrack4j-provider-openai` | `openai` | ✅ | ✅ | ✅ | **local** | optional | optional |
+| `modelrack4j-provider-openai` | `openai` | ✅ | ✅ | ✅ | **local** | required without `base-url` | optional |
 | `modelrack4j-provider-anthropic` | `anthropic` | ✅ | ✅ | ❌ | remote | required | optional |
 | `modelrack4j-provider-gemini` | `gemini` | ✅ | ✅ | ❌ | remote | required | optional |
 | `modelrack4j-provider-glm` | `glm` | ✅ | ✅ | ❌ | none | required | optional |
@@ -1347,7 +1364,7 @@ key:
 | Your server | `provider` | `base-url` | `api-key` |
 |---|---|---|---|
 | Ollama | `ollama` | `http://localhost:11434` | not allowed |
-| Anything that speaks the OpenAI protocol — LocalAI, llama.cpp's server, vLLM, LM Studio, and Ollama too | `openai` | its OpenAI-compatible address, for Ollama `http://localhost:11434/v1` | leave it out, unless the server checks one |
+| Anything that speaks the OpenAI protocol — llama.cpp's server, LocalAI, Xinference, vLLM, LM Studio, and Ollama too | `openai` | its OpenAI-compatible address, for Ollama `http://localhost:11434/v1` | leave it out, unless the server checks one |
 
 ```hocon
 llm {
@@ -1487,6 +1504,9 @@ not report them and refuses the configuration with a message that names your pro
 it.** Otherwise each calls the other through the default. The compiler does not see it,
 because the default has a body; the registry stops it with an `IllegalStateException` that
 names the factory and the method, instead of a `StackOverflowError`.
+
+The smallest complete provider is the fake one in *[Testing your
+application](testing.md#a-provider-of-your-own)*: it compiles, it runs, and it can be a starting point.
 
 **Report a capability; do not enforce it.** `tokenEstimation()`, `supportsModeration()`,
 `apiKeyRequirement()` and `baseUrlRequirement()` say what your provider can do and needs, and
@@ -1659,6 +1679,8 @@ Deliberate and permanent:
 | Edits change nothing, watching is on, and the configured path is a symbolic link | The link points into another directory, and you edit the file it points at. Only the link's own directory is watched | Replace the link instead of editing its target, or configure the real path. |
 | Edits stop being noticed after the configuration directory was replaced | On Windows, Java gets no identifier for a directory, so a replaced one is not noticed. On other systems this happens only up to `0.5.0` | Call `reload()` after replacing the directory, and restart the application to watch the new one. Better, replace the files inside the directory. |
 | A rejected reload logs nothing, running an example with `mvn -q … exec:java` or a `run-*.sh` script | `-q` makes Maven set the SLF4J level to `error` for its own process, and `exec:java` runs the example inside it. The launchers pass `-q` too | Add `-Dorg.slf4j.simpleLogger.log.io.github.maxtrezzi.modelrack4j.LlmRegistry=warn`, or drop `-q`. Your own application is not affected. |
+| `cannot be joined to the value next to it` | A `;`, a word or a `${VAR}` stands beside a `{ }` block or a `[ ]` list, often after its closing bracket | Remove it, or put it on a line of its own if it is another key. The line in the message is where the block starts. Up to `0.6.0` a `;` or a word there was ignored. |
+| `could not be parsed`, and a line number | A mistake in the syntax of the file: a missing `=`, a bracket or a quote that is not closed, a special character outside double quotes | The message says which of them it is. Look at that line and just above it. The text itself is not shown, because it can contain an API key. |
 | `A mandatory substitution is unresolved` | `${VAR}` with the variable unset | Export it, or override the key in a higher layer. Do not switch to `${?VAR}`. |
 | `has no api-key, but provider '…' requires one` | `api-key` left out on `anthropic`, `gemini`, `glm` or `mistral`, or a `${?VAR}` whose variable is unset | Set `api-key`. Use `${VAR}` rather than `${?VAR}`, so that an unset variable is reported by name. |
 | `sets api-key, but provider '…' does not use one` | `api-key` on `ollama`, which takes no key | Remove the key from the block. If a lower layer sets it, clear it with `api-key = null`. |
@@ -1680,7 +1702,7 @@ Deliberate and permanent:
 | `Configuration sources must have distinct ids` | Two layers with the same id — often one file listed twice | Remove the repeat. File ids are the absolute path, so two spellings of one file count as one. |
 | `` llm.SL has a key this library does not know `` | A misspelling — `temperatur` for `temperature` — or a value your own application reads, written directly in the block | Fix the spelling, or move the value into that block's `custom-properties`, which is never checked. The message names every offending key with its layer and line. |
 | `` does not apply to memory.type `` | A memory key belonging to the other variant — `allow-remote-token-counting` or `max-tokens` on a `message-window` block, `max-messages` on a `token-window` one | Remove the key, or change `memory.type`. The library knows the key; only this block's type makes it wrong, which is why it is not reported as a key it does not know. |
-| `` llm.SL is set to null `` , `` llm is set to null `` | An attempt to remove a configuration from a higher layer | `= null` clears a *value* inside a block, not the block. Remove the configuration from the layer that defines it. |
+| `` llm.SL is set to null `` , `` llm is set to null `` | An attempt to remove a configuration from a higher layer | `= null` clears a *value* inside a block, not the block. Remove the configuration from the layer that defines it. To replace it instead, write a whole block after the `null`. |
 | `` llm.SL.moderation must be a block ``, `` llm.SL.memory must be a block `` | `moderation` or `memory` set to a single value, such as `moderation = true` | Write a block instead: `moderation { enabled = true }`. |
 | `` llm.SL.custom-properties must be a block of values `` | `custom-properties` set to a number, a string or a list | It has to be a block: `custom-properties { … }`. |
 | `` the custom-properties handler rejected this configuration `` | Your own `CustomPropertiesHandler` threw | The message continues with yours, and the cause is the exception you threw. The previous configuration is still live. |

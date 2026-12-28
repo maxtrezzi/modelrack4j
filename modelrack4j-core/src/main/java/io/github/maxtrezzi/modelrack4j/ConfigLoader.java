@@ -85,12 +85,12 @@ final class ConfigLoader {
                         "Configuration source " + layer.source().id() + " cannot be read: "
                                 + e.getMessage(), e);
             } catch (ConfigException e) {
-                // Wrapped so a malformed layer arrives as this library's own failure, which
-                // is what LlmRegistry.build() and reload() document. The message already
-                // names the source and the line, because of the origin description above.
+                // This library's own failure, which is what LlmRegistry.build() and reload()
+                // document, and without the parser's exception as the cause: its message can
+                // repeat the text of the layer, and a logger prints it (ADR-0075).
                 throw new ConfigValidationException(
                         "Configuration source " + layer.source().id() + " could not be"
-                                + " parsed: " + e.getMessage(), e);
+                                + " parsed: " + ParserRefusal.describe(e));
             }
         }
 
@@ -106,13 +106,15 @@ final class ConfigLoader {
             // when unset, which is what mandatory substitution is for.
             return new Merged(merged, merged.resolve());
         } catch (ConfigException.UnresolvedSubstitution e) {
+            // The one message of the parser that is passed on. What it holds is the name
+            // inside ${ }, and without that name nobody could correct the file (ADR-0075).
             throw new ConfigValidationException(
                     "A mandatory substitution is unresolved after merging all layers."
                             + " Set the environment variable, or override the value in a"
                             + " higher-precedence layer: " + e.getMessage(), e);
         } catch (ConfigException e) {
             throw new ConfigValidationException(
-                    "Configuration could not be resolved: " + e.getMessage(), e);
+                    "Configuration could not be resolved: " + ParserRefusal.describe(e));
         }
     }
 

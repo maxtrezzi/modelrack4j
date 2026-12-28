@@ -59,6 +59,11 @@ other three, and P15 because most of what it corrects was written by P14. Name s
 after the work rather than after any one item, and say so in the entries, so that a branch
 matching no identifier reads as a decision rather than as drift.
 
+**The owner can also put small items together.** P72, P74, P75, P78 and a part of P76 share a branch and
+a pull request because the owner asked for it on 2026-12-25: with one pull request for each small item,
+each one waits for the checks of the one before. Each item keeps its own entry. P79 and P80 share a branch
+for the same reason.
+
 ## Status board
 
 Phase 0 gates everything else; nothing below M0 should start before its blockers clear.
@@ -150,7 +155,21 @@ Phase 0 gates everything else; nothing below M0 should start before its blockers
 | [P68](post-v1.md#p68--javadoc-cleanup-documentation-drift-fixes-and-audit-closeout) | Javadoc cleanup, documentation drift fixes and audit closeout | **Done** — target 0.6.0. 0 `javac` and 0 `javadoc` warnings across all 10 modules; removed unused import in `CatalogTest`; fixed 3 doc drifts (`open-decisions.md`, `docs/adr/README.md`, `AtomicSnapshot`); PIT caught and closed 1 P67 leak-test gap in `LlmRegistry$Registration.close` (0 non-equivalent survivors remaining across 44 mutated core classes); JaCoCo 97.8% line / 95.6% branch on core and 100.0% across all 6 providers; 481 tests green; all 5 free examples exited 0 |
 | [P69](post-v1.md#p69--review-after-the-refactorings) | Review after the refactorings | **Done** — target 0.6.0. `ConfigSource.of(...)` no longer prints its text (a credential could reach a log, `0.1.0`–`0.5.0`); hot reload survives a watched directory that is replaced or a `current` link that is switched (ADR-0073) and an interrupted watcher thread; `store()` recognises every `include` and validates in the file's own syntax; `build()` always closes the notifier when it fails; a wrapped provider factory is accepted; unknown keys are reported before any other mistake. 525 tests. The user pages checked against the code and corrected, with a `SECURITY.md` |
 | [P70](post-v1.md#p70--an-advisory-against-jjwt-impl-with-no-fixed-version) | An advisory against `jjwt-impl`, with no fixed version | **Done** — target 0.6.0. GHSA-j78m-9g88-c867 reaches the GLM provider only, which signs tokens and never reads one; no fixed version exists, so `osv-scanner.toml` records it until 2027-01-31 and the CHANGELOG says who is exposed |
-| [P71](post-v1.md#p71--060-the-pre-release-check-and-the-release) | 0.6.0: the pre-release check and the release | **In progress** — checked and versioned, not published. The CHANGELOG now names one more breaking change, record patterns on `LlmBundle` |
+| [P71](post-v1.md#p71--060-the-pre-release-check-and-the-release) | 0.6.0: the pre-release check and the release | **Done** — on Maven Central 2026-12-23, verified from an empty local repository and byte for byte against the release build. The check found one breaking change the CHANGELOG did not name, record patterns on `LlmBundle` |
+| [P72](post-v1.md#p72--typesafe-config-1410) | Typesafe Config `1.4.10` | **Done** — target 0.7.0; its refusal printed the block, key included, so the library now writes its own message; ADR-0074 |
+| [P73](post-v1.md#p73--a-fixed-jjwt-impl-by-2027-01-31) | A fixed `jjwt-impl`, by 2027-01-31 | Blocked — on a release of `jjwt` upstream; target 0.7.0. The exception in `osv-scanner.toml` ends on that date either way |
+| [P74](post-v1.md#p74--a-guide-to-testing-an-application-without-a-provider) | A guide to testing an application without a provider | **Done** — target 0.7.0; the page's code is compiled and run in the build |
+| [P75](post-v1.md#p75--a-shorter-readme) | A shorter README | **Done** — target 0.7.0; 7,543 words to 4,737 |
+| [P76](post-v1.md#p76--more-services-in-the-catalogue-and-more-of-them-tested) | More services in the catalogue, and more of them tested | In progress — llama.cpp, LocalAI and Xinference are done and are in 0.7.0; the rest has no target release. Cohere, Qwen and OpenRouter wait for a key, LM Studio for the owner's machine |
+| [P77](post-v1.md#p77--cohere-a-row-or-a-module) | Cohere: a row or a module | Blocked — on P76, whose calls say whether `provider = openai` is enough; no target release |
+| [P78](post-v1.md#p78--xinference-a-row-or-a-module) | Xinference: a row or a module | **Done** — target 0.7.0; a row and no module |
+| [P79](post-v1.md#p79--the-parsers-refusals-in-this-librarys-words) | The parser's refusals, in this library's words | **Done** — target 0.7.0; the file, the line and the kind of mistake, never the text; ADR-0075 |
+| [P80](post-v1.md#p80--a-block-that-follows-a-null) | A block that follows a `null` | **Done** — target 0.7.0; settles D11; ADR-0076 |
+| [P81](post-v1.md#p81--the-parsers-messages-as-a-security-note) | The parser's messages, as a security note | **Done** — target 0.7.0; `0.1.0` to `0.6.0` print a key after one mistake in the syntax, and log it with `watch(true)`; the advisory is published with the release |
+| [P82](post-v1.md#p82--langchain4j-1251) | LangChain4j `1.25.1` | Blocked — on `langchain4j-community-bom` `1.25.1-beta35`, not on Central on 2026-12-28; 0.7.0 does not wait for it |
+| [P83](post-v1.md#p83--an-external-review-before-070) | An external review before 0.7.0 | **Done** — target 0.7.0; an `include url(...)` that cannot be loaded was reported as unreadable text, and now has its own sentence |
+| [P84](post-v1.md#p84--secrets-in-the-address-of-an-include-url) | Secrets in the address of an `include url(...)` | Not started — no target release; the CHANGELOG of 0.7.0 warns about it |
+| [P85](post-v1.md#p85--070-the-pre-release-check-and-the-release) | 0.7.0: the pre-release check and the release | In progress — the check is done on 2026-12-28; the publish is left |
 | [D1](open-decisions.md#d1--glm-route-if-no-maintained-module-exists) | GLM route if no maintained module | **Closed** — never became live |
 | [D2](open-decisions.md#d2--repository-visibility) | Repository visibility | **Settled** — public, not released; ADR-0034 |
 | [D3](open-decisions.md#d3--token-window-memory-on-a-remote-estimator) | Token-window memory on a remote estimator | **Settled** — opt-in flag |
@@ -160,6 +179,7 @@ Phase 0 gates everything else; nothing below M0 should start before its blockers
 | [D7](open-decisions.md#d7--custom-properties-on-a-configuration-block) | Custom properties on a configuration block | **Settled** — carried as text, interpreted by nobody but the application, with an optional caller handler whose parse *is* the validation; ADR-0055 |
 | [D8](open-decisions.md#d8--a-key-the-schema-does-not-know) | A key the schema does not know | **Settled** — an error listing every offending key, not a warning: a warning would repeat on every reload while the bad configuration stayed live; ADR-0056 |
 | [D9](open-decisions.md#d9--finding-the-writable-layer) | Finding the writable layer | **Settled** — `writableSources()` returns a list, because the library will not guess which of two writable layers a caller meant; ADR-0060 |
+| [D11](open-decisions.md#d11--a-block-that-was-null-before) | A block that was `null` before | **Settled** — accepted: it starts the configuration again; ADR-0076 |
 
 **Phase 0 is complete except for one measurement, and M0 is done — the build is green.** Tasks 0.1–0.7 are
 done; Task 0.8 is done on Linux and open only on the macOS latency figure, which qualifies

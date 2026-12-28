@@ -18,6 +18,7 @@ package io.github.maxtrezzi.modelrack4j;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigObject;
 import com.typesafe.config.ConfigValue;
+import com.typesafe.config.ConfigValueFactory;
 import com.typesafe.config.ConfigValueType;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
@@ -34,6 +35,7 @@ import io.github.maxtrezzi.modelrack4j.spi.ProviderFactory;
 import io.github.maxtrezzi.modelrack4j.spi.TokenEstimation;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -194,7 +196,7 @@ final class SnapshotLoader<T> {
             LlmBundle<T> bundle;
             try {
                 bundle = carryOrBuild(carried, applied,
-                        LlmConfig.fromBlock(name, applied.block().withFallback(defaults)));
+                        LlmConfig.fromBlock(name, withDefaults(applied.block(), defaults)));
             } catch (ConfigValidationException refused) {
                 throw applied.attribute(refused);
             }
@@ -210,6 +212,29 @@ final class SnapshotLoader<T> {
 
         return new Loaded<>(Collections.unmodifiableMap(built),
                 Collections.unmodifiableMap(messages), List.copyOf(toLog));
+    }
+
+    /**
+     * Puts the library's defaults below a block.
+     *
+     * @param block the block, after the key rules
+     * @param defaults the library's defaults
+     * @return the block, with a default for each key it does not set
+     * @implNote ADR-0076. The parser marks a block that follows a {@code null}, in the same
+     *     file or in a lower layer, so that it takes nothing from below: that is how
+     *     {@code llm.SL = null} and then {@code llm.SL { ... }} starts the block again. By now
+     *     the layers are merged and the mark has done its work, but it would drop the defaults
+     *     too, and the block would be refused for a missing {@code timeout}. Building an object
+     *     from the keys leaves the mark behind; {@code fromMap} needs a plain map for that,
+     *     because it returns a {@code ConfigObject} as it is. The origin is put back because
+     *     the message about a missing key starts with it.
+     */
+    private static Config withDefaults(Config block, Config defaults) {
+        ConfigObject written = block.root();
+        return ConfigValueFactory.fromMap(new HashMap<>(written))
+                .withOrigin(written.origin())
+                .toConfig()
+                .withFallback(defaults);
     }
 
     /**

@@ -7,9 +7,9 @@ and points here; every ADR that cites the old name still resolves.
 
 ## Project state
 
-**v1 is complete, the repository is public, and `0.5.0` is the current release.** Ten Maven
-modules and six providers, hot reload, a two-part manual with a provider catalogue beside it,
-and eight runnable examples. M0–M6 are
+**v1 is complete, the repository is public, and `0.6.0` is the current release.** Ten Maven
+modules and six providers, hot reload, a two-part manual with a provider catalogue and a page on
+testing beside it, and eight runnable examples. M0–M6 are
 done: M6's trigger fired on 2026-09-02, when the owner tested the library and judged it
 publishable, and `io.github.maxtrezzi:modelrack4j-*:0.1.0` was signed and published to Maven
 Central the same evening. `0.2.0` followed on 2026-09-07 — custom properties, a closed schema,
@@ -21,8 +21,10 @@ provider, and `api-key` optional where a provider allows it, with `LlmConfig.api
 LangChain4j 1.22.0, Jackson 2.22.4, and a BOM without test libraries. `0.5.0` followed on
 2026-12-20 — LangChain4j 1.25.0 (fixing GHSA-3465-jj5v-v897 in the Gemini and Ollama modules),
 SLF4J 2.0.20, and Jackson no longer managed because `langchain4j-core` 1.25.0 declares 2.23.0.
-`modelrack4j-examples` is not published and is confirmed absent from Central for all five
-releases.
+`0.6.0` followed on 2026-12-23 — key rules, `find()`, `LlmConfig.builder()`, reload listeners that
+unsubscribe through a `ListenerRegistration`, one base type for the library's exceptions, and hot
+reload that survives a replaced directory. `modelrack4j-examples` is not published and is confirmed
+absent from Central for all six releases.
 
 **A published version can never be changed or deleted.** That is new, and it changes what a
 mistake costs: before M6 a wrong API shape was a commit, now it is a permanent artifact. The
@@ -652,7 +654,10 @@ lets a reload remove the *last* configuration, which ADR-0014 always promised an
 refusal made impossible. `llm.<name> = null` and `llm = null` are refused in their own words —
 tell an explicit null from a genuinely absent root with `root().containsKey`, not `hasPath`,
 which answers false for both. **Do not turn either refusal into a skip**: that converts a
-refusal into a silent removal, which is the decision ADR-0058 declined.
+refusal into a silent removal, which is the decision ADR-0058 declined. A `null` *followed by a whole
+block* is different, and accepted: the block starts again from nothing (ADR-0076). The parser marks it so
+that it takes nothing from below, defaults included, which is why `SnapshotLoader.withDefaults` copies the
+keys into a new object first. `block.withFallback(defaults)` looks equal and is not.
 
 **Registry keys are config names, never provider names (ADR-0006).** Two named blocks may share
 a provider and differ only in parameters. Change detection is per-name diff by *record
@@ -667,7 +672,14 @@ redacted: moving the redaction into `equals` would make a rotated key a configur
 that never reloads, which is why one test asserts both halves at once. The same reasoning
 already guards `ConfigSource.id()`, which the library itself prints, and `FixedConfigSource`,
 whose generated `toString()` printed the whole text of the layer until P69. **A new record that
-holds a layer's text or a resolved value needs its own `toString()`.**
+holds a layer's text or a resolved value needs its own `toString()`.** The parser is the other
+source: its messages quote the text they could not read, and nothing can say which part of that text is
+a key. **`ParserRefusal` replaces every one of them (ADR-0074, ADR-0075)**: fixed words of the message
+select a sentence of this library, and nothing of the message is passed on. The exception is **not** kept
+as the cause, because a logger prints every cause. Do not add the cause back, and do not pass a message on
+because it looks harmless. The one that is passed on is `UnresolvedSubstitution`, for the name inside
+`${ }`. After a bump of Typesafe Config, a failure in `ParserRefusalTest` means that a message was
+reworded: change the marker, not the test.
 
 **Holder API is primary (ADR-0009); reload listeners unsubscribe via `ListenerRegistration`
 (ADR-0072).** `registry.get(name)` always returns the current bundle; listeners are optional
@@ -710,9 +722,13 @@ the gap is stated rather than papered over; do not substitute a plausible figure
 
 **A latency figure carries the machine it came from, or it is not quoted at all.** "Measured
 on Linux, 0.50 ms median" tells a reader nothing they can reproduce or compare against: a
-number that depends on the hardware is meaningless without it. The three places that quote
-the watcher figures now name the machine — AMD Ryzen 7 7840HS, ext4 on NVMe, Pop!_OS 24.04
-(kernel 7.0.11), Temurin 25 — and say in the same breath that one machine is not a benchmark.
+number that depends on the hardware is meaningless without it. The reference and the Task 0.8 entry
+quote the watcher figures, and both name the machine — AMD Ryzen 7 7840HS, ext4 on NVMe, Pop!_OS
+24.04 (kernel 7.0.11), Temurin 25 — because one machine is not a benchmark. **The README does not
+quote them, and is not a second reference (P75)**: it has an example and a link for each feature. A
+new detail goes in the reference. `docs/manual/testing.md` is the other page with a rule of its own:
+its Java blocks are copied from the test sources of `modelrack4j-examples`, and `TestingGuideTest`
+fails when the two differ, so change both.
 If you measure something new on this machine, record the machine with it, in `docs/tasks/`.
 
 **Lifecycle (ADR-0014).** A name removed from config is removed from the registry; `get()`
@@ -845,11 +861,11 @@ in-flight requests may still hold them.
   `if (!awaitTermination(...)) shutdownNow();`, and the check belongs after the `try`.
 - **`docs/tasks/open-decisions.md` needs the owner.** Ask; do not decide unilaterally. A new
   entry there is a question for the owner, not work to pick up, and an entry marked
-  `Needs decision` blocks the code that depends on it rather than inviting a guess. **D1–D10
-  are all settled**, so that file is a record rather than a queue right now. Read it for the
-  current list rather than trusting this sentence — it said "all settled" for a day after two
-  entries had been added (P29). D7 to D10 were each added with this line changed in the same
-  commit, which is the only thing that keeps a sentence like this true.
+  `Needs decision` blocks the code that depends on it rather than inviting a guess. **D1–D11
+  are all settled.** Read the
+  file for the current list rather than trusting this sentence — it said "all settled" for a day
+  after two entries had been added (P29). D7 to D11 were each added with this line changed in the
+  same commit, which is the only thing that keeps a sentence like this true.
 - The §2 decision table in the owner's original specification is closed: do not reopen
   those choices without asking. The ADRs carry the same decisions with their reasoning.
 - Milestones run M0 → M6 in `docs/tasks/milestones.md`; v1 was done at M5, and M6 gained its
