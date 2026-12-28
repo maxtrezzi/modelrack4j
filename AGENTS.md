@@ -7,7 +7,7 @@ and points here; every ADR that cites the old name still resolves.
 
 ## Project state
 
-**v1 is complete, the repository is public, and `0.6.0` is the current release.** Ten Maven
+**v1 is complete, the repository is public, and `0.7.0` is the current release.** Ten Maven
 modules and six providers, hot reload, a two-part manual with a provider catalogue and a page on
 testing beside it, and eight runnable examples. M0–M6 are
 done: M6's trigger fired on 2026-09-02, when the owner tested the library and judged it
@@ -23,8 +23,10 @@ LangChain4j 1.22.0, Jackson 2.22.4, and a BOM without test libraries. `0.5.0` fo
 SLF4J 2.0.20, and Jackson no longer managed because `langchain4j-core` 1.25.0 declares 2.23.0.
 `0.6.0` followed on 2026-12-23 — key rules, `find()`, `LlmConfig.builder()`, reload listeners that
 unsubscribe through a `ListenerRegistration`, one base type for the library's exceptions, and hot
-reload that survives a replaced directory. `modelrack4j-examples` is not published and is confirmed
-absent from Central for all six releases.
+reload that survives a replaced directory. `0.7.0` followed on 2026-12-28 — Typesafe Config 1.4.10,
+which refuses text beside a block or a list, and a file that cannot be parsed reported without its
+text, which up to `0.6.0` could put an API key in the log. `modelrack4j-examples` is not published and
+is confirmed absent from Central for all seven releases.
 
 **A published version can never be changed or deleted.** That is new, and it changes what a
 mistake costs: before M6 a wrong API shape was a commit, now it is a permanent artifact. The
